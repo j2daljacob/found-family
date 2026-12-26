@@ -25,7 +25,16 @@ The branch name and case name are short lowercase identifiers. A branch can have
 - Use `list` to see your cases and `resume CASE` to review the full log, copies of the same evidence and pending checks. Files are kept under `research/_cases/`. Each action adds a new entry.
 - Choose one or more regions when opening a case. See [the route list](routes.json) for available regions and the checks used for every case. Use `other` to investigate a new jurisdiction.
 - Use `log CASE SOURCE STATE SCOPE FINDING`. Choose `examined`, `lead`, `no-hit`, `blocked`, `skipped` or `pending`. Include `--locator` for attempted checks. Include `--origin` for leads and readings, reusing the same origin for copies of one document. Give a concrete reason when skipping a source.
-- Run `check CASE`. Exit code 2 means the checklist still has gaps. A completed checklist says nothing about whether a claim is proven. Log open questions honestly and save a checkpoint even when access is blocked.
+
+## Reading the source checklist
+
+Open a case with all known regions. For an existing case, use `add-region CASE ireland` to add Irish records while keeping earlier searches. Run `resume CASE` to see the current checklist, previous evidence and last proposed step. Newly introduced providers appear as pending on older cases. An older grouped entry stays in the history. Only log a provider retroactively if the earlier evidence actually identifies the search and its scope.
+
+For a UK case, `uk-census` and `findmypast` are separate. If you inspected a census image on Findmypast, log both with the same origin. An Ancestry census search alone leaves Findmypast open. Record `british-newspaper-archive` separately even if the same issue was on another service. Reuse the underlying notice ID for copies.
+
+Use `check CASE` to find unaccounted work. Exit code 2 indicates outstanding checks, missing local review or no successful external search. The report lists leads, access barriers and justified skips separately. Use `check CASE --strict` to flag those as well. A strict check can stay open for a legitimate reason. Preserve that reason. Each source shows its latest status and the full history stays in the journal. The next pending source is a suggestion. Prefer a more decisive lookup when one is available.
+
+The tools track your research. They do not sign in to providers or run subscription searches automatically. Without Python, use the same source IDs, states and locators in a private spreadsheet.
 
 ## Check newspaper images
 

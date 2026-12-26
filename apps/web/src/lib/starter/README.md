@@ -29,6 +29,10 @@ If a relative invited you to a hosted family site, these choices may be availabl
 
 ## Research one question at a time
 
+Record each source separately. A UK census search on Ancestry still leaves Findmypast and British Newspaper Archive to consider. Use the source IDs in `skills/family-research/references/routes.json`. Mark each search as `pending`, `examined`, `lead`, `no-hit`, `blocked` or `skipped`. Record the reason for any gap and reuse one origin ID for copies of the same record. The assistant can use authorized access. The kit supplies no subscriptions.
+
+When a place comes to light, add its region right away. On your next visit, ask the assistant to “keep investigating” and use the last checkpoint to choose the next search.
+
 Try asking an older relative, “Where did your parents live when they first married?” Write down their words, the date and whether you may share the answer. Then look for an independent record such as a parish entry or a newspaper announcement.
 
 Our research workflow borrows from [Genealogy Harness](https://github.com/grod220/genealogy-harness) for tracking searches and [Genealogy Research](https://github.com/sliday/genealogy-research) for reading scans and comparing evidence. Neither is required. Adapt the checklist to the place, language and records that matter to you.

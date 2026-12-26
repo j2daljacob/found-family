@@ -60,6 +60,60 @@ class Research(unittest.TestCase):
                     self.case("log", "test", key, "skipped", "outside brief", "defer")
         self.case("check", "test")
 
+    def test_provider_is_independent_of_census_and_historical_groups(self):
+        self.case("open", "town", "north", "Which parish?", "uk")
+        self.case("log", "town", "uk-context", "examined", "Historical group", "Census",
+                  "--locator", "folio 1", "--origin", "return-1")
+        self.case("log", "town", "uk-census", "examined", "Household", "Same census",
+                  "--locator", "folio 1", "--origin", "return-1")
+        results = self.case("resume", "town")
+        for source in ("findmypast", "british-newspaper-archive", "myheritage", "geni",
+                       "gro", "freebmd", "uk-probate"):
+            self.assertIn(source + " pending", results)
+        self.assertNotIn("irish-civil pending", results)
+        self.assertIn("Same origin, count once", results)
+        self.case("log", "town", "findmypast", "blocked", "Parish", "Login", "--locator", "catalog")
+        self.case("checkpoint", "town", "Unresolved", "Read local register")
+        resumed = self.case("resume", "town")
+        self.assertIn("Blocked findmypast", resumed)
+        self.assertIn("Last proposed next step Read local register", resumed)
+        self.case("log", "town", "findmypast", "no-hit", "Parish variants 1850", "No match",
+                  "--locator", "parish index")
+        updated = self.case("check", "town", status=2)
+        self.assertIn("findmypast no-hit", updated)
+        self.assertNotIn("Blocked findmypast", updated)
+        self.assertIn("british-newspaper-archive pending", updated)
+
+    def test_extend_existing_case_without_resetting_progress(self):
+        self.case("open", "move", "north", "Where from?", "uk")
+        self.case("log", "move", "local", "examined", "Notes", "Migration", "--locator", "p1", "--origin", "note")
+        self.case("log", "move", "familysearch", "no-hit", "Parish index", "No entry", "--locator", "film")
+        self.case("add-region", "move", "ireland", "british-india")
+        self.case("add-region", "move", "ireland")
+        result = self.case("resume", "move")
+        self.assertEqual(result.count('"action": "add-region"'), 1)
+        for key in ("rootsireland", "irish-civil", "proni", "fibis", "india-office-registers", "uk-census"):
+            self.assertIn(key + " pending", result)
+        self.assertEqual(result.count("british-newspaper-archive pending"), 1)
+        self.assertIn("familysearch no-hit", result)
+        self.assertIn("Next pending source ancestry", result)
+
+    def test_skip_and_access_gaps_never_count_as_searched(self):
+        self.case("open", "gap", "north", "Which household?", "other")
+        routes = json.loads((ROOT / "references/routes.json").read_text())
+        for source in [*routes["all"], *routes["other"]]:
+            if source != "findmypast":
+                self.case("log", "gap", source, "no-hit", "Example index", "No match", "--locator", "book")
+        self.assertIn("Next pending source findmypast", self.case("check", "gap", status=2))
+        for state in ("blocked", "skipped", "lead"):
+            self.case("log", "gap", "findmypast", state, "Record set", "See source notes",
+                      "--locator", "catalog", "--origin", "entry")
+            self.assertIn("findmypast " + state, self.case("check", "gap"))
+            self.case("check", "gap", "--strict", status=2)
+        self.case("log", "gap", "findmypast", "examined", "Page", "Names differ",
+                  "--locator", "p2", "--origin", "entry")
+        self.case("check", "gap", "--strict")
+
     def test_press(self):
         path = self.project / "page.jpg"
         Image.new("RGB", (200, 100)).save(path)

@@ -21,7 +21,7 @@ export function downloadKit() {
 		'skills/family-research/scripts/press.py': strToU8(pressTool),
 		'skills/family-research/scripts/test_research.py': strToU8(tests),
 		'example.ged': strToU8(example),
-		'research-log.csv': strToU8('Date,Question,Collection,Search terms,Years covered,Result,Citation,Confidence,Sharing permission,Next step\r\n')
+		'research-log.csv': strToU8('Date,Question,Region,Source ID,Collection,Search terms,Years covered,Status,Result or reason,Citation or locator,Origin ID,Confidence,Sharing permission,Next step\r\n')
 	});
 	const link = document.createElement('a');
 	link.href = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'application/zip' }));

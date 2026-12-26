@@ -1,41 +1,70 @@
 {
   "all": {
-    "local": "Latest branch note, saved images, source and relationship indexes, search history, active requests",
-    "original": "Best independent contemporary record for this claim, including the register image and surrounding pages",
-    "ancestry": "Ancestry collection search, then browse by locality, year and household. Follow links to the original publisher",
-    "familysearch": "FamilySearch catalog by historic jurisdiction, denomination and film. Check image access",
-    "newspapers": "Newspapers.com by city, title and date, then relatives, addresses and variants. Check the full page",
-    "local-press": "Independent regional newspaper archive or library. Check title and issue coverage and copied notices"
-  },
-  "ireland": {
-    "irish-civil": "IrishGenealogy.ie civil images. Record district, group ID, informant, townland and mother's birth surname",
-    "irish-parish": "NLI parish registers, RootsIreland, PRONI or local custody by denomination and date",
-    "irish-context": "National Archives census, Griffith's Valuation, townland and emigration records"
+    "local": "Read prior searches, branch notes, images, clipping indexes, unresolved conflicts and active requests.",
+    "ancestry": "Ancestry. Search the relevant collection and household, then browse locality and year. Trace imported indexes to originals.",
+    "familysearch": "FamilySearch. Check historical jurisdiction, catalog, film or DGS number, images and restrictions.",
+    "findmypast": "Findmypast. Check the relevant record sets directly by parish, county and dates. Include variant names, household members and witnesses. For British India check India Office records.",
+    "myheritage": "MyHeritage. Check relevant collections and trace matches to their underlying records. Treat copied pedigrees as leads.",
+    "geni": "Geni. Check documented profile sources and alternate connections. Treat unsourced trees as leads.",
+    "newspapers": "Newspapers.com. Search by title, town, date and relatives. Inspect the complete page and compare saved clippings.",
+    "local-press": "Check independent local library holdings, titles, surviving issues, local language editions and syndicated notices.",
+    "military": "When service is plausible, check service, pension, casualty and regimental records. Compare unit, number, station and next of kin.",
+    "directories": "Compare address and occupation across directories, electoral rolls or rate books for the relevant years.",
+    "migration": "When moves matter, compare passenger lists, border, settlement and naturalization records with origin and destination sources.",
+    "original": "Inspect the best contemporary original for the claim. Browse unindexed images and adjacent pages. Record gaps, witnesses and competing readings."
   },
   "uk": {
-    "uk-civil": "GRO, FreeBMD, local BMD or ScotlandsPeople as applicable. Distinguish registration from event",
-    "uk-parish": "County archive and parish register, bishop's transcript, banns, burials, nonconformists and witnesses",
-    "uk-context": "Findmypast, census, rolls, probate, deeds, settlement, occupational records and local societies"
+    "gro": "GRO. Check appropriate registration district, quarter, volume, page and birth surname. Distinguish event and registration.",
+    "freebmd": "FreeBMD. Search applicable civil indexes for spelling variants and possible matching entries. Check index coverage.",
+    "local-bmd": "Consult the relevant local registration index or superintendent registrar and compare with national indexing.",
+    "scotlandspeople": "ScotlandsPeople. For a Scottish connection check parish, statutory or census references.",
+    "uk-parish": "Compare the parish register with transcripts, banns, nonconformist registers, witnesses and neighboring parishes.",
+    "uk-census": "Trace the household over successive census returns. Verify the address, schedule and original image.",
+    "uk-probate": "Check the relevant probate index, will or administration, beneficiaries, executors and addresses.",
+    "uk-archives": "Check the county archive or local society for deeds, settlement, poor law, school and occupational material.",
+    "british-newspaper-archive": "British Newspaper Archive. Check relevant titles and issue coverage directly. Group duplicate scans with the same notice on other sites."
+  },
+  "ireland": {
+    "irish-civil": "IrishGenealogy.ie. Check civil images, district, group ID, informant, townland and birth surnames.",
+    "nli": "National Library of Ireland. Identify the Catholic parish, register dates and original page.",
+    "rootsireland": "RootsIreland. Check county and denominational coverage and compare transcripts with registers.",
+    "proni": "PRONI. Check relevant Northern Ireland parish custody, archive references and surviving material.",
+    "irish-census": "National Archives of Ireland. Verify townland, household schedule and census images.",
+    "griffiths": "Griffith’s Valuation. Compare occupiers and neighbors by townland and valuation date.",
+    "irish-newspaper-archives": "Irish Newspaper Archives. Check relevant titles, issues and notices by place and variants.",
+    "british-newspaper-archive": "British Newspaper Archive. Check relevant titles and issue coverage directly. Group duplicate scans with the same notice on other sites."
   },
   "canada": {
-    "canadian-records": "Provincial vital records. In Québec compare the parish and civil copies, Drouin, BAnQ and notarial acts",
-    "canadian-context": "Library and Archives Canada census and passenger lists, directories, electoral rolls and city archives"
+    "canadian-records": "Check provincial vital records, dates, registration numbers, informants and access restrictions.",
+    "lac": "Library and Archives Canada. Check census returns, immigration and passenger records with file references.",
+    "drouin": "For Québec check the Drouin collection. Compare parish and civil copies, margins and witnesses.",
+    "banq": "Check BAnQ for relevant Québec civil, notarial, newspaper and directory holdings.",
+    "toronto-star": "For a Toronto connection check the Toronto Star archive by date, place, address and family members."
   },
   "us": {
-    "us-records": "State and county vital, probate and land records. NARA census, immigration and naturalization"
+    "us-vital": "Check state or county birth, marriage and death registers, local indexes and informants.",
+    "us-probate": "Check county court probate files, heirs, deeds and land descriptions.",
+    "nara": "NARA. Check federal census, immigration and naturalization series with record group and locality.",
+    "chronicling-america": "Chronicling America. Check digitized titles and issue dates for the locality."
   },
   "europe": {
-    "local-archive": "Identify historical jurisdiction, languages and parish, state archive, civil records and migration series"
+    "local-archive": "Identify historical jurisdictions, language variants and state or municipal archive holdings.",
+    "europe-parish": "Locate the correct parish and denomination and check register images and duplicate books.",
+    "europe-civil": "Check civil registration coverage, district boundaries and annual or decennial indexes."
   },
   "british-india": {
-    "india-office": "FIBIS, Findmypast British India Office, ecclesiastical returns, regimental GRO, service file. Verify folio and station"
+    "fibis": "FIBIS. Verify names, station, occupation and source citations against the underlying register.",
+    "india-office-registers": "Check India Office ecclesiastical returns, folio, jurisdiction and station. Compare with the local register.",
+    "regimental-gro": "For service families compare regimental GRO indexes, station, unit and service dates."
   },
   "kerala": {
-    "household": "House name, parish, denomination, Malayalam spelling, father, spouse, witnesses, residence and interview provenance",
-    "parish": "Identify parish and successor custody. Check local baptism, marriage, burial books and family histories",
-    "kerala-public": "Kerala Gazette notices, historical rolls and local records. Restrict sensitive and living-person information"
+    "household": "Compare house name, Malayalam spelling, denomination, relatives, residence and interview provenance.",
+    "parish": "Identify parish and successor custody. Check local baptism, marriage and burial registers and family histories.",
+    "kerala-public": "Check Kerala Gazette notices with issue and page. Restrict sensitive and living-person information.",
+    "manorama": "Check relevant Malayala Manorama local editions with Malayalam and English names and house-name variants.",
+    "mathrubhumi": "Check relevant Mathrubhumi titles and editions by date, locality and spelling variants."
   },
   "other": {
-    "jurisdiction": "Map time, jurisdiction, language, faith, local custody and surviving records before choosing catalogs"
+    "jurisdiction": "Map time, jurisdiction, language, faith, local custody and surviving records. Add each relevant repository under a separate source ID."
   }
 }

@@ -43,16 +43,29 @@ def read(folder):
     return rows
 
 
-def plan(first):
-    sources = {}
-    for region in ["all", *first["regions"]]:
+def plan(rows):
+    # Rebuild on every resume. Historic group entries never credit a new provider.
+    regions = dict.fromkeys(region for row in rows if row["action"] in ("open", "add-region")
+                            for region in row["regions"])
+    sources = dict(ROUTES["all"])
+    later = {key: sources.pop(key) for key in
+             ("newspapers", "local-press", "military", "directories", "migration", "original")}
+    for region in regions:
         sources.update(ROUTES[region])
+    sources.update(later)
     return sources
+
+
+def next_checks(sources, by_source):
+    pending = [name for name in dict.fromkeys([*sources, *by_source])
+               if by_source.get(name, {}).get("state", "pending") == "pending"]
+    leads = [name for name, row in by_source.items() if row["state"] == "lead"]
+    return pending, leads
 
 
 def audit(rows, sources):
     by_source = {r["source"]: r for r in rows if r["action"] == "log"}
-    missing = [s for s in sources if s not in by_source or by_source[s]["state"] == "pending"]
+    missing, _ = next_checks(sources, by_source)
     outside = any(r["source"] != "local" and r["state"] in ("examined", "lead", "no-hit")
                   for r in by_source.values())
     if by_source.get("local", {}).get("state") not in ("examined", "no-hit"):
@@ -113,13 +126,16 @@ def main():
     find.add_argument("terms", nargs="+", type=required)
     find.add_argument("--limit", type=int, default=4, help="Matches per file")
     commands = {}
-    for action in ("open", "resume", "log", "check", "checkpoint"):
+    for action in ("open", "add-region", "resume", "log", "check", "checkpoint"):
         commands[action] = sub.add_parser(action)
         commands[action].add_argument("case", type=slug)
     begin = commands["open"]
     begin.add_argument("branch", type=slug)
     begin.add_argument("question", type=required)
-    begin.add_argument("regions", nargs="+", choices=sorted(set(ROUTES) - {"all"}))
+    for command in (begin, commands["add-region"]):
+        command.add_argument("regions", nargs="+", choices=sorted(set(ROUTES) - {"all"}))
+    commands["check"].add_argument("--strict", action="store_true",
+                                    help="Also fail for blocked, skipped or lead-only checks")
     log = commands["log"]
     log.add_argument("source", type=slug)
     log.add_argument("state", choices=STATES)
@@ -153,7 +169,13 @@ def main():
         folder.mkdir(parents=True, exist_ok=False)
         save(folder, event)
     rows = read(folder)
-    sources = plan(rows[0])
+    if args.action == "add-region":
+        known = {region for row in rows for region in row.get("regions", [])}
+        event["regions"] = [region for region in dict.fromkeys(args.regions) if region not in known]
+        if event["regions"]:
+            save(folder, event)
+            rows.append(event)
+    sources = plan(rows)
     if args.action == "log":
         if args.state not in ("skipped", "pending") and not args.locator:
             raise ValueError("Supply --locator for every attempted check")
@@ -162,13 +184,17 @@ def main():
         save(folder, event)
         return
     by_source, missing = audit(rows, sources)
+    pending, leads = next_checks(sources, by_source)
+    blocked = [name for name, row in by_source.items() if row["state"] == "blocked"]
+    skipped = [name for name, row in by_source.items() if row["state"] == "skipped"]
     if args.action == "checkpoint":
-        save(folder, dict(event, outstanding=missing))
+        save(folder, dict(event, outstanding=missing, blocked=blocked, skipped=skipped, leads=leads))
     if args.action == "resume":
         for row in rows:
             print(json.dumps(row, ensure_ascii=False))
-        revisit = [name for name, row in by_source.items() if row["state"] in ("blocked", "skipped", "pending", "lead")]
-        print("Reassess scope, access and unverified leads", revisit)
+        checkpoint = next((row for row in reversed(rows) if row["action"] == "checkpoint"), None)
+        if checkpoint:
+            print("Last proposed next step", checkpoint["next"])
     print(folder.name, rows[0]["branch"], rows[0]["question"])
     for name in dict.fromkeys([*sources, *by_source]):
         print(name, by_source.get(name, {}).get("state", "pending"), sources.get(name, "additional route"))
@@ -179,8 +205,16 @@ def main():
     for origin, copies in groups.items():
         if len(copies) > 1:
             print("Same origin, count once", origin, copies)
-    print("Outstanding", missing or "none in checklist. Review limits and conflicts separately.")
-    if args.action == "check" and missing:
+    for label, names in (("Pending searches", pending), ("Unverified leads", leads),
+                         ("Blocked", blocked), ("Skipped", skipped)):
+        if names:
+            print(label, ", ".join(names))
+    if pending:
+        print("Next pending source", pending[0])
+    elif leads:
+        print("Follow up lead", leads[0])
+    print("Outstanding", missing or "all sources accounted for. Review access limits and evidence separately.")
+    if args.action == "check" and (missing or (args.strict and (blocked or skipped or leads))):
         raise SystemExit(2)
 
 
