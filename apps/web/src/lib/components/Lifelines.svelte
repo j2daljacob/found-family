@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+	import PersonName from '$lib/components/PersonName.svelte';
 	import { onMount } from 'svelte';
 	import type { PublicPerson } from '@found/core/schema';
 	import type { NodeConfidenceStrength } from '$lib/engine';
@@ -348,7 +349,7 @@
 						{#if c.life.tier === 1 || c.life.tier === 2}
 							<TierMark tier={c.life.tier} size={9} />
 						{/if}
-						<span class="who truncate">{c.life.name}</span>
+						<span class="who truncate"><PersonName person={c.life.person} /></span>
 						{#if !narrow}<span class="when num">{c.plain ? 'earliest · ' : ''}{lifespan(c.life.person)}</span>{/if}
 					</button>
 				{/each}
@@ -357,7 +358,7 @@
 					{#snippet tipBody()}
 						<span class="tip-name">
 							{#if activeLife.tier === 1 || activeLife.tier === 2}<TierMark tier={activeLife.tier} size={9} />{/if}
-							<strong>{activeLife.name}</strong>
+							<strong><PersonName person={activeLife.person} /></strong>
 						</span>
 						<span class="tip-meta num">{genLabel(activeLife.person.generation)} · {lifespan(activeLife.person)}</span>
 						<ConfidenceMeter conf={activeLife.conf} variant="full" size="sm" />

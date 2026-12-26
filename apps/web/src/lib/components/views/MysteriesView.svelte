@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PersonName from '$lib/components/PersonName.svelte';
 	import { tick, untrack } from 'svelte';
 	import Icon from '../Icon.svelte';
 	import ConfidenceMeter from '../ConfidenceMeter.svelte';
@@ -17,6 +18,14 @@
 	let priority = $state<Priority>('all');
 	let region = $state('');
 	let limit = $state(PAGE);
+	let copied = $state('');
+	async function copyQuestion(id: string) {
+		const url = new URL('/', location.origin);
+		url.searchParams.set('view', 'mysteries');
+		url.searchParams.set('question', id);
+		try { await navigator.clipboard.writeText(url.href); copied = id; }
+		catch { window.prompt('Copy this question link', url.href); }
+	}
 	let expanded = $state<string | null>(null);
 
 	const counts = $derived<Record<Priority, number>>({
@@ -66,7 +75,7 @@
 			expanded = id;
 		});
 		void tick().then(() =>
-			document.getElementById(`mystery-${id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+			document.getElementById(`mystery-${id}`)?.scrollIntoView({ block: 'center', behavior: 'instant' })
 		);
 	});
 </script>
@@ -83,9 +92,7 @@
 					No open questions are recorded for this archive yet. When the paper trail runs out, the
 					missing record is named here so the family can look for it.
 				{:else}
-					{fmtInt(view.all.length)} places where the paper trail runs out. Each names the record
-					that would close it — a certificate in a drawer, a line in a family Bible, a photograph
-					with writing on the back.
+					{fmtInt(view.all.length)} questions you can help answer. Share a memory, a photo or a document. Even a name on the back of a print can help.
 				{/if}
 			</p>
 		</header>
@@ -136,11 +143,14 @@
 					</p>
 					<button type="button" class="card-name serif" onclick={() => ui.openPerson(m.personId, { expand: true })}>
 						{#if tier === 1 || tier === 2}<TierMark {tier} size={10} />{/if}
-						{cleanName(m.personName)}
+						{#if m.person}<PersonName person={m.person} />{:else}{cleanName(m.personName)}{/if}
 					</button>
 					<p class="card-prompt">{m.prompt}</p>
+					{#if archiveStore.sourceKind === 'family'}
+						<button type="button" class="expand" onclick={() => copyQuestion(m.id)}>{copied === m.id ? 'Link copied' : 'Copy question link'}</button>
+					{/if}
 					<div class={['unlock', expanded === m.id && 'open']}>
-						<p class="unlock-label serif">What would unlock it</p>
+						<p class="unlock-label serif">What would help</p>
 						<p class="unlock-text">{m.whatWouldUnlock}</p>
 					</div>
 					{#if m.whatWouldUnlock.length > 190}
@@ -150,9 +160,13 @@
 					{/if}
 					<div class="card-foot">
 						<span class="standing">
+							{#if archiveStore.sourceKind === 'family'}
+							<span class="standing-label">Private review</span>
+							{:else}
 							<span class="standing-label">Where it stands</span>
 							{#if m.person}
 								<ConfidenceMeter conf={confFor(m.person)} variant="full" size="sm" />
+							{/if}
 							{/if}
 						</span>
 						<span class="card-actions">
@@ -164,7 +178,7 @@
 								class="btn btn--sm btn--primary"
 								onclick={() => ui.openIntake('submit-document', { personId: m.personId, mysteryId: m.id })}
 							>
-								<Icon name="upload" size={13} /> I have a record
+								<Icon name="upload" size={13} /> Add a note or file
 							</button>
 						</span>
 					</div>
@@ -331,6 +345,7 @@
 	}
 	.card-foot {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: flex-end;
 		justify-content: space-between;
 		gap: 12px;

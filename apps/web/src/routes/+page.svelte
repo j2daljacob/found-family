@@ -13,6 +13,7 @@
 	import EvidenceView from '$lib/components/views/EvidenceView.svelte';
 	import LedgerView from '$lib/components/views/LedgerView.svelte';
 	import LocalFileSheet from '$lib/components/modals/LocalFileSheet.svelte';
+	import BranchStarter from '$lib/components/modals/BranchStarter.svelte';
 	import ContributeModal from '$lib/components/modals/ContributeModal.svelte';
 	import DisputeModal from '$lib/components/modals/DisputeModal.svelte';
 	import SuggestModal from '$lib/components/modals/SuggestModal.svelte';
@@ -71,6 +72,7 @@
 		if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
 		if (ui.searchOpen) ui.searchOpen = false;
 		else if (ui.moreOpen) ui.moreOpen = false;
+		else if (archiveStore.biographyOpen) archiveStore.selectPerson(archiveStore.selectedPersonId);
 		else if (archiveStore.selectedPersonId) ui.closePerson();
 	}
 </script>
@@ -108,7 +110,7 @@
 	{/if}
 
 	<div class="workspace">
-		<main class="stage">
+		<main class="stage" inert={archiveStore.biographyOpen && !!profile}>
 			{#if !archiveStore.bundle}
 				<div class="boot">
 					<Icon name="spinner" size={18} spin />
@@ -167,6 +169,8 @@
 	<LocalFileSheet />
 {:else if archiveStore.modalState === 'submit-document'}
 	<ContributeModal />
+{:else if archiveStore.modalState === 'branch-starter'}
+	<BranchStarter />
 {:else if archiveStore.modalState === 'dispute'}
 	<DisputeModal />
 {:else if archiveStore.modalState === 'suggest-node'}
@@ -210,6 +214,7 @@
 		grid-area: header;
 	}
 	.workspace {
+		position: relative;
 		grid-area: workspace;
 		display: flex;
 		min-height: 0;

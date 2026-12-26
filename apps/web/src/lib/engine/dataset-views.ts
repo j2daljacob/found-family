@@ -1,3 +1,4 @@
+import { familyEdition, profileMetrics } from './family-metrics';
 import type {
 	ContradictionRecord,
 	EpistemicGrade,
@@ -147,6 +148,7 @@ export interface LedgerOptions {
 }
 
 export interface LedgerRow {
+	completion?: number;
 	id: string;
 	displayName: string;
 	surname: string;
@@ -835,6 +837,8 @@ export function computeLedgerRows(
 			deathYear,
 			deathPlaceName: p.isLiving ? '—' : deathPlaceName || '—',
 			occupation: p.occupation,
+			completion: options.sortBy === 'epistemic' && familyEdition(bundle) && !p.isRedactedPlaceholder
+				? computeNodeConfidence(p, bundle).score : undefined,
 			epistemic: p.epistemic,
 			researchStatus: p.researchStatus,
 			confidence: p.confidence,
@@ -864,7 +868,8 @@ export function computeLedgerRows(
 				cmp = (a.deathYear ?? 9999) - (b.deathYear ?? 9999);
 				break;
 			case 'epistemic':
-				cmp = EPISTEMIC_ORDER.indexOf(a.epistemic) - EPISTEMIC_ORDER.indexOf(b.epistemic);
+				cmp = familyEdition(bundle) ? (a.completion ?? -1) - (b.completion ?? -1)
+					: EPISTEMIC_ORDER.indexOf(a.epistemic) - EPISTEMIC_ORDER.indexOf(b.epistemic);
 				break;
 			case 'researchStatus':
 				cmp = STATUS_ORDER.indexOf(a.researchStatus) - STATUS_ORDER.indexOf(b.researchStatus);
@@ -1031,6 +1036,7 @@ export function searchArchive(bundle: PublishedBundle, query: string): ArchiveSe
 // --- Node Confidence Strength & Historical Significance Hierarchy ---
 
 export interface NodeConfidenceStrength {
+	profile?: ReturnType<typeof profileMetrics>;
 	epistemic: EpistemicGrade;
 	confidence: PublicPerson['confidence'];
 	researchStatus: ResearchStatus;
@@ -1098,6 +1104,16 @@ export function computeNodeConfidence(
 		).length;
 	const mediaCount = bundle.media.filter((m) => m.mentions.includes(person.id)).length;
 	const hasContradictions = (person.contradictions?.length ?? 0) > 0;
+
+	if (familyEdition(bundle) && !person.isRedactedPlaceholder) {
+		const linked = bundle.sources.filter(s => person.sourceIds?.includes(s.id) || s.personIds?.includes(person.id));
+		const profile = profileMetrics(person, bundle, linked);
+		return {
+			epistemic: person.epistemic, confidence: person.confidence, researchStatus: person.researchStatus,
+			profile, score: profile.score, bars: profile.bars, tierLabel: profile.quality,
+			sourceCount, mediaCount, hasContradictions
+		};
+	}
 
 	let score = EPISTEMIC_BASE_SCORE[person.epistemic] ?? 40;
 	if (person.confidence === 'high') score += 4;

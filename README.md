@@ -6,12 +6,25 @@
 </picture>
 </p>
 
-# Found
+# Found Family
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-1D549F?style=flat-square)
 ![Built with Bun and Svelte 5](https://img.shields.io/badge/built_with-Bun_%2B_Svelte_5-262B35?style=flat-square)
 ![Privacy rules checked by MoonBit and Spock](https://img.shields.io/badge/privacy_checked_by-MoonBit_%2B_Spock-262B35?style=flat-square)
 ![Runs on Cloudflare Pages](https://img.shields.io/badge/runs_on-Cloudflare_Pages-262B35?style=flat-square)
+
+A public fork of [Found by 0xBreadguy](https://github.com/0xBreadguy/found) with a color-coded fan chart, family research tools and reviewed branch sharing. Start with fictional records. Keep your own files and access settings private.
+
+**[Run the demo](#quickstart) · [Start your tree](apps/web/src/lib/starter/README.md) · [Use the research skill](skills/family-research/SKILL.md) · [Share a branch](family/README.md)**
+
+## What this fork adds
+
+- **Explore a lineage.** In Tree, switch to Fan. Color follows each branch through the generations. Labels distinguish the sides even when a parent is unknown. Expand relatives, change focus and compare evidence with profile completeness.
+- **Research a question.** Give your assistant the entire [family-research folder](skills/family-research). Try the [fictional notebook walkthrough](skills/family-research/references/cases.md) to track searches, review newspaper clippings and pick up an unfinished investigation. The tools work offline. Search services require separate access.
+- **Help a relative start a tree.** Choose **Start your own family tree** on the index to download a starter kit. Hosted family sites with private intake can accept requests. The owner reviews the selection offline before sending a GEDCOM and companion files. The site never automatically exports named records.
+- **Keep your data separate.** The viewer, CLI, research skill and examples are public. Store private files outside your checkout or under the ignored `.local-data/` folder. Never attach personal records to a public issue or push them to a fork.
+
+## Found overview
 
 **Publish your family's history without publishing your family.**
 
@@ -148,8 +161,8 @@ The site itself ships with a strict content security policy (`connect-src 'self'
 Any deployed Found site has an **Open local tree** button, so there's nothing to install. To run your own copy, you'll need [Bun](https://bun.sh) 1.3+:
 
 ```bash
-git clone https://github.com/0xBreadguy/found.git
-cd found
+git clone https://github.com/j2daljacob/found-family.git
+cd found-family
 bun install --frozen-lockfile
 bun run dev
 ```

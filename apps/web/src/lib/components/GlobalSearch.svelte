@@ -1,10 +1,11 @@
 <script lang="ts">
+	import PersonName from '$lib/components/PersonName.svelte';
 	import Icon from './Icon.svelte';
 	import ConfidenceMeter from './ConfidenceMeter.svelte';
 	import TierMark from './TierMark.svelte';
 	import { archiveStore } from '$lib/stores/archive.svelte';
 	import { ui } from '$lib/ui/ui.svelte';
-	import { cleanName, fmtInt, genLabel, lifespan, personDisplayName, shortPlace } from '$lib/ui/format';
+	import { cleanName, fmtInt, genLabel, lifespan, shortPlace } from '$lib/ui/format';
 	import { confFor, tierFor } from '$lib/ui/research';
 	import { popIn, popOut } from '$lib/ui/motion';
 
@@ -197,7 +198,7 @@
 								<span class="hit-mark">{#if tier}<TierMark {tier} size={10} />{/if}</span>
 								<span class="hit-body">
 									<span class={['hit-title truncate', (tier === 1 || tier === 2) && 'serif']}>
-										{personDisplayName(person)}
+										<PersonName {person} />
 									</span>
 									<span class="hit-sub num truncate">
 										{genLabel(person.generation)} · {lifespan(person)}

@@ -1,6 +1,7 @@
 import type { EventKind, IntakeKind, IntakeSubmission } from '@found/core/schema';
 
 export interface IntakeStatus {
+	ownerMode?: 'master' | 'staging';
 	intakeEnabled: boolean;
 	authRequired: boolean;
 	authenticated: boolean;
@@ -83,6 +84,7 @@ export async function fetchIntakeStatus(): Promise<IntakeStatus> {
 		if (!contentType.includes('application/json')) return { ...STATIC_FALLBACK_STATUS };
 		const data = (await res.json()) as Partial<IntakeStatus>;
 		return {
+			ownerMode: data.ownerMode === 'master' || data.ownerMode === 'staging' ? data.ownerMode : undefined,
 			intakeEnabled: Boolean(data.intakeEnabled),
 			authRequired: Boolean(data.authRequired),
 			authenticated: Boolean(data.authenticated),

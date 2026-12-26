@@ -122,7 +122,10 @@ const fields: Record<string, Rule> = {
         kind: one("biological_parent adoptive_parent step_parent partner spouse"),
         epistemic,
       },
-      { startDate: date, endDate: date, placeId: id, sourceIds: ids },
+      {
+        startDate: date, endDate: date, placeId: id, sourceIds: ids,
+        reviewBasis: one("original_record parish_transcription secondary_compilation indirect_records family_memory provisional_reading"),
+      },
     ),
   ),
   events: array(
@@ -339,7 +342,9 @@ export function validatePublishedBundle(input: unknown): PublishedBundle {
     bundle.stories.some((s) => s.personIds.some((id) => !visible.has(id))) ||
     bundle.sources.some((s) => s.personIds?.some((id) => !visible.has(id))) ||
     bundle.mysteries.some((m) => !visible.has(m.personId)) ||
-    bundle.relationships.some((r) => !all.has(r.fromId) || !all.has(r.toId))
+    bundle.relationships.some((r) => !all.has(r.fromId) || !all.has(r.toId) ||
+      (r.reviewBasis !== undefined && (bundle.projectionMode !== "family-passcode" ||
+        !r.sourceIds?.length || !visible.has(r.fromId) || !visible.has(r.toId))))
   )
     throw new Error("Invalid public reference");
   return bundle;

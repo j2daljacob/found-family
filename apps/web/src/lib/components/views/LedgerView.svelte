@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PersonName from '$lib/components/PersonName.svelte';
 	import type { EpistemicGrade, ResearchStatus } from '@found/core/schema';
 	import Icon from '../Icon.svelte';
 	import ConfidenceMeter from '../ConfidenceMeter.svelte';
@@ -159,7 +160,7 @@
 					{#each COLUMNS as col (col.field)}
 						<th class={col.class} aria-sort={ariaSort(col.field)}>
 							<button type="button" class={['th-btn', col.numeric && 'numeric']} onclick={() => archiveStore.setLedgerSort(col.field)}>
-								{col.label}
+								{col.field === 'epistemic' && archiveStore.bundle?.projectionMode === 'family-passcode' ? 'Profile %' : col.label}
 								<span class={['sort', archiveStore.ledgerSortBy === col.field && 'on']}>
 									<Icon name={archiveStore.ledgerSortBy === col.field && archiveStore.ledgerSortDir === 'desc' ? 'arrow-down' : 'arrow-up'} size={11} />
 								</span>
@@ -180,7 +181,7 @@
 							<button type="button" class="name-btn" onclick={(e) => { e.stopPropagation(); ui.openPerson(row.id, { expand: true }); }}>
 								<span class="mark">{#if tier}<TierMark {tier} size={10} />{/if}</span>
 								<span class="name-body">
-									<span class={['name truncate', tier === 1 && 'serif']} title={personDisplayName(row)}>{personDisplayName(row)}</span>
+									<span class={['name truncate', tier === 1 && 'serif']} title={personDisplayName(row)}><PersonName person={row} /></span>
 									<span class="sub truncate">
 										<span class="num sub-mobile">G{row.generation ?? '–'} · {row.isRedactedPlaceholder ? 'Protected' : row.isLiving ? 'Living' : `${row.birthYear ?? '?'}–${row.deathYear ?? '?'}`}</span>
 										<span class="sub-desktop">{row.occupation ?? ''}</span>

@@ -21,6 +21,18 @@
 	import { archiveStore } from '$lib/stores/archive.svelte';
 	import { ui } from '$lib/ui/ui.svelte';
 
+	const name = $derived(!archiveStore.bundle ? 'Family Archive' : archiveStore.sourceKind === 'family'
+		? archiveStore.bundle?.title || 'Family Archive' : 'Found');
+	const staging = $derived(archiveStore.intakeStatus.ownerMode === 'staging');
+
+	async function signOut() {
+		const response = await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+		if (response.ok) {
+			archiveStore.clearViewer();
+			location.replace('/');
+		}
+		else window.alert('Sign out failed. Please try again.');
+	}
 	let navEl: HTMLElement | null = $state(null);
 	let indicator = $state({ x: 0, w: 0 });
 	let indicatorReady = $state(false);
@@ -50,12 +62,16 @@
 	});
 </script>
 
-<header class="header">
-	<button type="button" class="brand" onclick={() => ui.go('overview')} aria-label="Found — research index">
+<svelte:head>
+	<title>{staging ? 'Staging · ' : ''}{name}</title>
+</svelte:head>
+
+<header class={["header", archiveStore.intakeStatus.ownerMode && "owner"]}>
+	<button type="button" class="brand" onclick={() => ui.go('overview')} aria-label="{name} research index" title={name}>
 		<svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
 			<path d="M6 0.6 11.4 6 6 11.4 0.6 6Z" fill="currentColor" />
 		</svg>
-		<span class="wordmark serif">Found</span>
+		<span class="wordmark serif">{staging ? 'Staging' : name}</span>
 	</button>
 	{#if archiveStore.sourceKind === 'local-file'}
 		<!-- The one state worth a mark: this tree is the reader's own file, not the family's. -->
@@ -96,6 +112,9 @@
 		>
 			<Icon name="search" size={18} />
 		</button>
+		{#if archiveStore.intakeStatus.authRequired}
+			<button type="button" class="btn" onclick={signOut}>Sign out</button>
+		{:else}
 		<button
 			type="button"
 			class="btn desktop-only-flex"
@@ -104,6 +123,7 @@
 			<Icon name="folder" size={15} />
 			Open local tree
 		</button>
+		{/if}
 		<button
 			type="button"
 			class="icon-btn theme-toggle"
@@ -139,6 +159,9 @@
 		flex: none;
 	}
 	.wordmark {
+		max-width: min(38vw, 260px);
+		text-align: left;
+		text-wrap: balance;
 		font-size: 22px;
 		font-weight: 500;
 		letter-spacing: -0.02em;
@@ -242,7 +265,20 @@
 		}
 	}
 
+	@media (min-width: 900px) and (max-width: 1280px) {
+		.desktop-only { display: none; }
+		.mobile-only { display: inline-grid; }
+	}
+	@media (min-width: 900px) and (max-width: 1060px) {
+		.header { padding-inline: 10px; gap: 8px; }
+		.nav { margin-left: 0; }
+		.nav-item { padding-inline: 6px; font-size: 12.5px; }
+		.wordmark { font-size: 18px; }
+	}
 	@media (max-width: 899px) {
+		.wordmark {
+			font-size: clamp(13px, 4.35vw, 20px);
+		}
 		.header {
 			padding: 0 6px 0 16px;
 			gap: 4px;
@@ -257,6 +293,11 @@
 		}
 	}
 
+	@media (max-width: 420px) {
+		.header { padding-left: 8px; }
+		.brand { gap: 4px; }
+		.header.owner .wordmark { max-width: min(38vw, calc(100vw - 236px)); }
+	}
 	@media (prefers-reduced-motion: reduce) {
 		.swap {
 			scale: 1;

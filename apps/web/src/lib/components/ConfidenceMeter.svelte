@@ -12,13 +12,14 @@
 	let { conf, variant = 'label', size = 'md', class: className = '' }: Props = $props();
 
 	const summary = $derived(
-		`${conf.tierLabel} — strength ${conf.bars} of 5, score ${conf.score}. ${conf.sourceCount} source${conf.sourceCount === 1 ? '' : 's'}, ${conf.mediaCount} evidence item${conf.mediaCount === 1 ? '' : 's'}${conf.hasContradictions ? ', has open contradictions' : ''}.`
+		conf.profile ? `Profile ${conf.score}% complete. Strongest linked source type · ${conf.tierLabel}. Relationship reviews are separate.` :
+		`${conf.tierLabel} — profile evidence ${conf.bars} of 5, score ${conf.score}. ${conf.sourceCount} source${conf.sourceCount === 1 ? '' : 's'}, ${conf.mediaCount} media item${conf.mediaCount === 1 ? '' : 's'}${conf.hasContradictions ? ', has open contradictions' : ''}.`
 	);
 </script>
 
 <span
 	class="meter meter--{size} {className}"
-	data-grade={conf.epistemic}
+	data-grade={conf.profile ? 'completeness' : conf.epistemic}
 	data-bars={conf.bars}
 	title={summary}
 >
@@ -28,7 +29,7 @@
 		{/each}
 	</span>
 	{#if variant === 'full' || variant === 'score'}
-		<span class="score num">{conf.score}</span>
+		<span class="score num">{conf.score}{conf.profile ? '%' : ''}</span>
 	{/if}
 	{#if variant !== 'bars'}
 		<span class="grade">{conf.tierLabel}</span>

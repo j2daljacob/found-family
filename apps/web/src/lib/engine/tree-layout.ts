@@ -1,3 +1,4 @@
+import { familyEdition } from './family-metrics';
 import type {
 	EpistemicGrade,
 	PublishedBundle,
@@ -18,6 +19,11 @@ export interface FanGeometry {
 	midAngle: number;
 	slotIndex: number;
 	slotCount: number;
+	/** Inherited by occurrence, so one ancestor can belong to both lines. */
+	line?: 'left' | 'right';
+	lineLabel?: string;
+	/** Clockwise grandparent quadrant, zero-based from twelve o’clock. */
+	branch?: number;
 }
 
 export interface TreeDisplayNode {
@@ -201,7 +207,7 @@ function sexRank(sex?: 'M' | 'F' | 'U'): number {
 	return 2;
 }
 
-function buildGraphIndex(bundle: PublishedBundle): GraphIndex {
+function buildGraphIndex(bundle: PublishedBundle, preserveParentOrder = false): GraphIndex {
 	const personMap = new Map<string, PublicPerson>();
 	for (const p of bundle.people) {
 		personMap.set(p.id, p);
@@ -244,7 +250,7 @@ function buildGraphIndex(bundle: PublishedBundle): GraphIndex {
 	for (const [, list] of parentsByChild) {
 		list.sort((a, b) => {
 			const kr = parentKindRank(a.kind) - parentKindRank(b.kind);
-			if (kr !== 0) return kr;
+			if (kr !== 0 || preserveParentOrder) return kr;
 			const pa = personMap.get(a.parentId);
 			const pb = personMap.get(b.parentId);
 			const sr = sexRank(pa?.sex) - sexRank(pb?.sex);
@@ -742,7 +748,7 @@ interface DescendantTreeNode {
 	centerUnit: number;
 }
 
-function computeBounds(nodes: TreeDisplayNode[]): TreeBounds {
+export function computeBounds(nodes: TreeDisplayNode[]): TreeBounds {
 	if (nodes.length === 0) {
 		return { minX: 0, minY: 0, maxX: 0, maxY: 0, width: 0, height: 0 };
 	}
@@ -790,15 +796,21 @@ function buildOccurrenceIndex(nodes: TreeDisplayNode[]): Record<string, string[]
 	return map;
 }
 
+export function defaultLevelGap(orientation: TreeOrientation): number {
+	return orientation === 'horizontal' ? 76 : 64;
+}
+
 export function computeTreeLayout(
 	bundle: PublishedBundle,
 	options: TreeLayoutOptions
 ): TreeLayoutResult {
-	const index = buildGraphIndex(bundle);
+	// Family projections emit father then mother. Retain that order as a fallback
+	// for missing sex metadata instead of sorting siblings’ parents by opaque ID.
+	const index = buildGraphIndex(bundle, options.perspective === 'fan' && familyEdition(bundle));
 	const orientation: TreeOrientation = options.orientation ?? 'horizontal';
 	const nodeWidth = options.nodeWidth ?? 220;
 	const nodeHeight = options.nodeHeight ?? 76;
-	const levelGap = options.levelGap ?? (orientation === 'horizontal' ? 76 : 64);
+	const levelGap = options.levelGap ?? defaultLevelGap(orientation);
 	const siblingGap = options.siblingGap ?? 22;
 	const spouseGap = options.spouseGap ?? 18;
 	const maxGenUp = Math.max(0, options.maxGenerationsUp ?? 8);
@@ -974,11 +986,24 @@ export function computeTreeLayout(
 			const innerRadius = centerRadius + (gen - 1) * ringWidth;
 			const outerRadius = innerRadius + ringWidth;
 
+			// SVG angles run clockwise from twelve. Slot 0 is on the right.
+			// Reserve the opposite slot even when there is only one recorded parent.
+			const roles = parents.map(p => {
+				const person = index.personMap.get(p.parentId);
+				if (person?.isRedactedPlaceholder) return undefined;
+				return person?.sex === 'M' ? 'Paternal' : person?.sex === 'F' ? 'Maternal' : undefined;
+			});
+			const firstRight = roles[0] === 'Maternal' || (roles[0] == null && roles[1] === 'Paternal');
 			parents.forEach((pLink, idx) => {
 				const person = index.personMap.get(pLink.parentId);
 				if (!person) return;
 
-				const pSlot = slotIndex * 2 + idx;
+				const pSlot = slotIndex * 2 + (firstRight ? idx : 1 - idx);
+				const line = pSlot < slotCount / 2 ? 'right' : 'left';
+				const role = roles[idx] !== roles[1 - idx] ? roles[idx] : undefined;
+				const lineLabel = childNode.fan?.lineLabel ??
+					(role ? role + ' line' : line === 'left' ? 'Left branch' : 'Right branch');
+				const branch = gen === 2 ? pSlot : childNode.fan?.branch;
 				const startAngle = startOffset + pSlot * anglePerSlot;
 				const endAngle = startAngle + anglePerSlot;
 				const midAngle = (startAngle + endAngle) / 2;
@@ -1017,6 +1042,7 @@ export function computeTreeLayout(
 						startAngle,
 						endAngle,
 						midAngle,
+						line, lineLabel, branch,
 						slotIndex: pSlot,
 						slotCount
 					}

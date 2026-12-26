@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PersonName from '$lib/components/PersonName.svelte';
 	import type { PublicPerson } from '@found/core/schema';
 	import ConfidenceMeter from './ConfidenceMeter.svelte';
 	import TierMark from './TierMark.svelte';
@@ -30,7 +31,7 @@
 		{#if tier}<TierMark {tier} size={10} />{/if}
 	</span>
 	<span class="body">
-		<span class="name truncate" title={personDisplayName(person)}>{personDisplayName(person)}</span>
+		<span class="name truncate" title={personDisplayName(person)}><PersonName {person} /></span>
 		<span class="sub num truncate">
 			{genLabel(person.generation)} · {lifespan(person)}{#if note}&nbsp;· {note}{/if}
 		</span>

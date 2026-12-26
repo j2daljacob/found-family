@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PersonName from '$lib/components/PersonName.svelte';
 	import type { FamilyStory } from '@found/core/schema';
 	import Icon from '../Icon.svelte';
 	import ConfidenceMeter from '../ConfidenceMeter.svelte';
@@ -197,7 +198,7 @@
 									>
 										<span class="fig-name serif">
 											{#if portrait}<Portrait item={portrait} size={group.tier === 1 ? 56 : 40} />{/if}
-											<span>{cleanName(node.person.displayName)}</span>
+											<span><PersonName person={node.person} /></span>
 										</span>
 										<span class="fig-reason">{node.reason}</span>
 										<span class="num fig-meta">{genLabel(node.person.generation)} · {lifespan(node.person)}</span>

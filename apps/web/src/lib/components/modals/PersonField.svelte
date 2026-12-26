@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PersonName from '$lib/components/PersonName.svelte';
 	import Icon from '../Icon.svelte';
 	import ConfidenceMeter from '../ConfidenceMeter.svelte';
 	import TierMark from '../TierMark.svelte';
@@ -36,7 +37,7 @@
 				<li>
 					<span class="mark">{#if tier}<TierMark {tier} size={10} />{/if}</span>
 					<span class="who">
-						<span class={['name truncate', (tier === 1 || tier === 2) && 'serif']}>{personDisplayName(person)}</span>
+						<span class={['name truncate', (tier === 1 || tier === 2) && 'serif']}><PersonName {person} /></span>
 						<span class="num sub">{genLabel(person.generation)} · {lifespan(person)}</span>
 					</span>
 					{#if !person.isRedactedPlaceholder}

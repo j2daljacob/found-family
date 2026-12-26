@@ -1,0 +1,41 @@
+{
+  "all": {
+    "local": "Latest branch note, saved images, source and relationship indexes, search history, active requests",
+    "original": "Best independent contemporary record for this claim, including the register image and surrounding pages",
+    "ancestry": "Ancestry collection search, then browse by locality, year and household. Follow links to the original publisher",
+    "familysearch": "FamilySearch catalog by historic jurisdiction, denomination and film. Check image access",
+    "newspapers": "Newspapers.com by city, title and date, then relatives, addresses and variants. Check the full page",
+    "local-press": "Independent regional newspaper archive or library. Check title and issue coverage and copied notices"
+  },
+  "ireland": {
+    "irish-civil": "IrishGenealogy.ie civil images. Record district, group ID, informant, townland and mother's birth surname",
+    "irish-parish": "NLI parish registers, RootsIreland, PRONI or local custody by denomination and date",
+    "irish-context": "National Archives census, Griffith's Valuation, townland and emigration records"
+  },
+  "uk": {
+    "uk-civil": "GRO, FreeBMD, local BMD or ScotlandsPeople as applicable. Distinguish registration from event",
+    "uk-parish": "County archive and parish register, bishop's transcript, banns, burials, nonconformists and witnesses",
+    "uk-context": "Findmypast, census, rolls, probate, deeds, settlement, occupational records and local societies"
+  },
+  "canada": {
+    "canadian-records": "Provincial vital records. In Québec compare the parish and civil copies, Drouin, BAnQ and notarial acts",
+    "canadian-context": "Library and Archives Canada census and passenger lists, directories, electoral rolls and city archives"
+  },
+  "us": {
+    "us-records": "State and county vital, probate and land records. NARA census, immigration and naturalization"
+  },
+  "europe": {
+    "local-archive": "Identify historical jurisdiction, languages and parish, state archive, civil records and migration series"
+  },
+  "british-india": {
+    "india-office": "FIBIS, Findmypast British India Office, ecclesiastical returns, regimental GRO, service file. Verify folio and station"
+  },
+  "kerala": {
+    "household": "House name, parish, denomination, Malayalam spelling, father, spouse, witnesses, residence and interview provenance",
+    "parish": "Identify parish and successor custody. Check local baptism, marriage, burial books and family histories",
+    "kerala-public": "Kerala Gazette notices, historical rolls and local records. Restrict sensitive and living-person information"
+  },
+  "other": {
+    "jurisdiction": "Map time, jurisdiction, language, faith, local custody and surviving records before choosing catalogs"
+  }
+}

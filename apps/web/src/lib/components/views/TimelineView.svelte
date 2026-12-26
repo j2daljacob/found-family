@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PersonName from '$lib/components/PersonName.svelte';
 	import type { EventKind } from '@found/core/schema';
 	import Icon from '../Icon.svelte';
 	import ConfidenceMeter from '../ConfidenceMeter.svelte';
@@ -10,7 +11,6 @@
 		EVENT_KINDS,
 		EVENT_LABEL,
 		GRADE_SHORT,
-		cleanName,
 		fmtInt,
 		shortPlace
 	} from '$lib/ui/format';
@@ -88,13 +88,6 @@
 	function toggleKind(kind: EventKind) {
 		kinds = kinds.includes(kind) ? kinds.filter((k) => k !== kind) : [...kinds, kind];
 		limit = PAGE;
-	}
-
-	function describe(item: TimelineItem): string {
-		const names = item.people.map((p) => cleanName(p.displayName));
-		if (names.length === 0) return item.description ?? EVENT_LABEL[item.kind];
-		if (names.length <= 2) return names.join(' & ');
-		return `${names[0]} & ${names.length - 1} others`;
 	}
 
 	const hasFilters = $derived(
@@ -207,7 +200,18 @@
 										<span class="r-kind" data-kind={item.kind}>{EVENT_LABEL[item.kind]}</span>
 										<span class="r-who">
 											{#if tier}<TierMark {tier} size={9} />{/if}
-											<span class={['truncate', tier === 1 && 'serif marquee']}>{describe(item)}</span>
+											<span class={['truncate', tier === 1 && 'serif marquee']}>
+												{#if lead}
+													<PersonName person={lead} />
+													{#if item.people.length === 2 && item.people[1]}
+														&amp; <PersonName person={item.people[1]} />
+													{:else if item.people.length > 2}
+														&amp; {item.people.length - 1} others
+													{/if}
+												{:else}
+													{item.description ?? EVENT_LABEL[item.kind]}
+												{/if}
+											</span>
 										</span>
 										<span class="r-where truncate">
 											{item.placeLabel ?? shortPlace(item.place?.canonicalName, 3)}

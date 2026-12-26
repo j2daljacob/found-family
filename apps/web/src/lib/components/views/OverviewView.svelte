@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PersonName from '$lib/components/PersonName.svelte';
 	import Icon from '../Icon.svelte';
 	import ConfidenceMeter from '../ConfidenceMeter.svelte';
 	import Lifelines from '../Lifelines.svelte';
@@ -129,7 +130,9 @@
 		<section class="hero">
 			<div class="plate"><Lifelines {reserve} bind:rows={lifelineRows} /></div>
 			<div class="intro" bind:clientWidth={introW} bind:clientHeight={introH}>
-				<h1 class="stage-in" style:--stage="0">{ov.title}</h1>
+				<h1 class="stage-in" style:--stage="0">
+					{ov.title}
+				</h1>
 				<p class="lede serif stage-in" style:--stage="1">
 					{lede[0]}{#if lede[1]} <span class="lede-2">{lede[1]}</span>{/if}
 				</p>
@@ -143,6 +146,12 @@
 						</button>
 					{/if}
 				</div>
+				{#if archiveStore.sourceKind !== 'local-file' && !archiveStore.intakeStatus.ownerMode}
+					<button type="button" class="starter stage-in" style:--stage="3" aria-haspopup="dialog"
+						onclick={() => archiveStore.openModal('branch-starter')}>
+						Start your own family tree <span aria-hidden="true">→</span>
+					</button>
+				{/if}
 			</div>
 		</section>
 
@@ -255,7 +264,7 @@
 										<button type="button" class="person" onclick={() => ui.openPerson(node.person.id, { expand: true })}>
 											{#if portrait && tier === 1}<Portrait item={portrait} size={44} />{/if}
 											<span class="person-body">
-												<span class="person-name serif">{cleanName(node.person.displayName)}</span>
+												<span class="person-name serif"><PersonName person={node.person} /></span>
 												<span class="person-why">{node.reason}</span>
 											</span>
 											<span class="person-meta">
@@ -444,6 +453,19 @@
 		gap: 10px;
 		margin-top: 26px;
 	}
+
+	.starter {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		margin-top: 8px;
+		min-height: 44px;
+		color: var(--accent);
+		font-size: 15px;
+		font-weight: 600;
+	}
+	.starter span { font-size: 20px; }
+	.starter:hover { text-decoration: underline; text-underline-offset: 4px; }
 
 	.key {
 		display: flex;

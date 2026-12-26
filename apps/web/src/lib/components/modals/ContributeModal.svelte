@@ -47,7 +47,7 @@
 
 	const totalBytes = $derived(files.reduce((sum, file) => sum + file.size, 0));
 	const valid = $derived(
-		title.trim() !== '' && notes.trim() !== '' && contributor.name.trim() !== '' && totalBytes <= maxTotal
+		(files.length > 0 || notes.trim() !== '') && contributor.name.trim() !== '' && totalBytes <= maxTotal
 	);
 
 	function addFiles(list: FileList | null | undefined) {
@@ -86,7 +86,7 @@
 		return {
 			submitterName: contributor.name.trim(),
 			submitterRelation: contributor.relation.trim() || undefined,
-			title: title.trim(),
+			title: title.trim() || files[0]?.name.slice(0, 150) || notes.trim().slice(0, 80),
 			notes: notes.trim(),
 			associatedPersonIds: personIds,
 			associatedMysteryId: mysteryId || undefined,
@@ -113,18 +113,39 @@
 
 <ModalShell
 	kicker="Family collaboration"
-	title="Contribute a document"
+	title="Share a note or file"
 	size="lg"
 	onclose={() => archiveStore.closeModal()}
 >
 	{#if outcome?.ok}
-		<IntakeDone {outcome} noun="document" />
+		<IntakeDone {outcome} noun="contribution" />
 	{:else}
 		<form class="form-stack" id="contribute-form" onsubmit={submit} novalidate>
 			<IntakeNote />
 
+			{#if mysteryId}
+				<p class="serif">{mysteries.find((m) => m.id === mysteryId)?.prompt}</p>
+			{/if}
 			<div class="field">
-				<span class="label">The record itself</span>
+				<label for="c-notes">What do you remember?</label>
+				<textarea id="c-notes" class="textarea" maxlength="10000"
+					placeholder="A name, a place, a story you heard… You can also just attach a file."
+					bind:value={notes}></textarea>
+			</div>
+			<div class="form-row">
+				<div class="field">
+					<label for="c-name">Your name<span class="req" aria-hidden="true"> *</span></label>
+					<input id="c-name" class="input" maxlength="120" autocomplete="name" bind:value={contributor.name} aria-invalid={tried && !contributor.name.trim()} required />
+				</div>
+				<div class="field">
+					<label for="c-rel">How are you related?</label>
+					<input id="c-rel" class="input" placeholder="e.g. great-granddaughter" bind:value={contributor.relation} />
+				</div>
+			</div>
+
+
+			<div class="field">
+				<span class="label">Attach a photo or document</span>
 				<!-- svelte-ignore a11y_no_static_element_interactions -->
 				<div
 					class={['drop', dragOver && 'over']}
@@ -137,7 +158,7 @@
 				>
 					<Icon name="upload" size={20} />
 					<p class="drop-text">
-						Drop scans or photographs here, or
+						Drag files here or
 						<button type="button" class="drop-pick" onclick={() => fileInput?.click()}>choose files</button>
 					</p>
 					<p class="drop-hint num">
@@ -182,16 +203,17 @@
 				{/if}
 			</div>
 
-			<div class="field">
-				<label for="c-title">What is it?<span class="req" aria-hidden="true"> *</span></label>
+			<details>
+				<summary>More details (optional)</summary>
+				<div class="form-stack">
+				<div class="field">
+				<label for="c-title">Title</label>
 				<input
 					id="c-title"
 					class="input"
-					data-autofocus
+					maxlength="200"
 					placeholder="e.g. 1908 marriage certificate, family Bible page"
 					bind:value={title}
-					aria-invalid={tried && !title.trim()}
-					required
 				/>
 			</div>
 
@@ -230,37 +252,15 @@
 				<input id="c-place" class="input" placeholder="Town, county, country" bind:value={location} />
 			</div>
 
-			<div class="field">
-				<label for="c-notes">What does it show?<span class="req" aria-hidden="true"> *</span></label>
-				<textarea
-					id="c-notes"
-					class="textarea"
-					placeholder="Names, dates and anything written on it. Where has it been kept?"
-					bind:value={notes}
-					aria-invalid={tried && !notes.trim()}
-					required
-				></textarea>
 			</div>
-
-			<div class="form-rule"></div>
-
-			<div class="form-row">
-				<div class="field">
-					<label for="c-name">Your name<span class="req" aria-hidden="true"> *</span></label>
-					<input id="c-name" class="input" autocomplete="name" bind:value={contributor.name} aria-invalid={tried && !contributor.name.trim()} required />
-				</div>
-				<div class="field">
-					<label for="c-rel">How are you related?</label>
-					<input id="c-rel" class="input" placeholder="e.g. great-granddaughter" bind:value={contributor.relation} />
-				</div>
-			</div>
+			</details>
 
 			{#if tried && totalBytes > maxTotal}
 				<p class="form-error" role="alert">
 					These files come to {fmtBytes(totalBytes)}, over the {fmtBytes(maxTotal)} one submission can carry. Remove one and send it separately.
 				</p>
 			{:else if tried && !valid}
-				<p class="form-error" role="alert">Add a title, a short description and your name so the keeper can follow up.</p>
+				<p class="form-error" role="alert">Enter your name and write a note or attach a file.</p>
 			{/if}
 			{#if outcome && !outcome.ok}
 				<div class="form-error" role="alert">

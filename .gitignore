@@ -27,3 +27,12 @@ local-exports/
 # OS / editor
 .DS_Store
 *.log
+
+# Local research environments and genealogy exports
+__pycache__/
+*.py[cod]
+.venv/
+*.ged
+*.gedcom
+*.gedzip
+!apps/web/src/lib/starter/example.ged

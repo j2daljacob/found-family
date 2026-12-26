@@ -1,11 +1,14 @@
 <script lang="ts">
-	import { onDestroy, untrack } from 'svelte';
+	import { familyEdition, parentLink, reviewedGrade } from '$lib/engine/family-metrics';
+	import PersonName from '$lib/components/PersonName.svelte';
+	import { onMount, onDestroy, untrack } from 'svelte';
 	import type { EpistemicGrade, PublicPerson } from '@found/core/schema';
 	import Icon, { type IconName } from '../Icon.svelte';
 	import ConfidenceMeter from '../ConfidenceMeter.svelte';
 	import TierMark from '../TierMark.svelte';
 	import PersonPicker from '../PersonPicker.svelte';
 	import {
+		computeBounds,
 		computeTreeLayout,
 		getSemanticZoomTier,
 		type NodeConfidenceStrength,
@@ -14,10 +17,11 @@
 		type TreeLayoutResult,
 		type TreePerspective
 	} from '$lib/engine';
+	import { branchOptions, connectedBranches, surroundingBranches, type BranchGroup } from '$lib/engine/tree-context';
 	import { archiveStore } from '$lib/stores/archive.svelte';
 	import { ui } from '$lib/ui/ui.svelte';
 	import {
-		GRADE_LABEL,
+		GRADE_LABEL, GRADE_SHORT,
 		GRADE_NOTE,
 		GRADE_ORDER,
 		cleanName,
@@ -35,12 +39,12 @@
 	import { confFor, personById, tierFor } from '$lib/ui/research';
 	import { fadeIn, fadeOut, popIn, popOut, sheetIn, sheetOut } from '$lib/ui/motion';
 
-	const MODES: Array<{ id: TreePerspective; label: string; short: string; icon: IconName }> = [
-		{ id: 'hourglass', label: 'Hourglass', short: 'Hourglass', icon: 'hourglass' },
-		{ id: 'pedigree', label: 'Pedigree', short: 'Pedigree', icon: 'tree' },
-		{ id: 'descendant', label: 'Descendant', short: 'Descend.', icon: 'users' },
-		{ id: 'fan', label: 'Fan chart', short: 'Fan', icon: 'fan' },
-		{ id: 'path', label: 'Relationship path', short: 'Path', icon: 'route' }
+	const MODES: Array<{ id: TreePerspective; label: string; icon: IconName }> = [
+		{ id: 'pedigree', label: 'Ancestors', icon: 'tree' },
+		{ id: 'hourglass', label: 'Hourglass (both)', icon: 'hourglass' },
+		{ id: 'descendant', label: 'Descendants', icon: 'users' },
+		{ id: 'fan', label: 'Fan chart', icon: 'fan' },
+		{ id: 'path', label: 'How we’re related', icon: 'route' }
 	];
 
 	type Cam = { x: number; y: number; k: number };
@@ -58,8 +62,34 @@
 	let stageH = $state(0);
 	let cam = $state.raw<Cam>({ x: 0, y: 0, k: 1 });
 	let dragging = $state(false);
-	let notablesOpen = $state(!ui.isMobile);
+	let notablesOpen = $state(!ui.isMobile && archiveStore.sourceKind !== 'family');
 	let picker = $state<null | 'root' | 'target'>(null);
+
+	const family = $derived(archiveStore.sourceKind === 'family');
+	const viewer = $derived(archiveStore.viewerId ? personById(archiveStore.viewerId) : undefined);
+	let chooser: HTMLDialogElement;
+	let choosing = $state(false);
+	function openChooser() {
+		picker = null;
+		choosing = true;
+		chooser.showModal();
+	}
+	function goHome(id?: string) {
+		picker = null;
+		depth = 'auto';
+		if (id) archiveStore.chooseViewer(id);
+		else archiveStore.returnHome();
+		if (chooser.open) chooser.close();
+		userMoved = false;
+		moveTo(homeCamera());
+	}
+	onMount(() => {
+		// Keep shared links, paths and 'show in tree' actions uninterrupted.
+		if (family && !archiveStore.viewerPrompted && !archiveStore.selectedPersonId &&
+			mode === 'hourglass' && rootId === bundle.probandId && !new URL(location.href).searchParams.has('root')) {
+			openChooser();
+		}
+	});
 
 	const STORE_DEPTH = 8;
 	/** Window chosen for "Auto": the deepest pedigree that still fits legibly. */
@@ -81,10 +111,71 @@
 		});
 	}
 
+	// A full-family shortcut is valid only if the founder reaches this entire edition.
+	const whole = $derived.by(() => {
+		if (!family || !rectMode) return null;
+		const chart = computeTreeLayout(bundle, {
+			perspective: 'descendant', rootPersonId: bundle.probandId,
+			orientation: archiveStore.treeOrientation, maxGenerationsDown: STORE_DEPTH
+		});
+		return chart.nodes.length === bundle.people.length &&
+			new Set(chart.nodes.map(n => n.personId)).size === bundle.people.length ? chart : null;
+	});
+	const overview = $derived(whole && rootId === bundle.probandId &&
+		archiveStore.treeMode === 'descendant' && depth === 'auto');
+	const compactOverview = $derived(overview && archiveStore.treeOrientation === 'horizontal');
+	const choices = [
+		{ id: 'focused', name: 'Focused', hint: 'Selected view only. Use + to open individual branches.' },
+		{ id: 'nearby', name: 'Nearby', hint: 'Include close relatives such as siblings, aunts and uncles.' },
+		{ id: 'everyone', name: 'Everyone', hint: 'Show all connected relatives in this direction.' }
+	] as const;
+	type Visibility = (typeof choices)[number]['id'];
+	const preferenceKey = 'found.tree.visibility.v1';
+	function savedVisibility(): Visibility | null {
+		try {
+			const value = localStorage.getItem(preferenceKey);
+			return choices.find(c => c.id === value)?.id ?? null;
+		} catch { return null; }
+	}
+	let preference = $state<Visibility | null>(savedVisibility());
+	const visibility = $derived(preference ?? (archiveStore.intakeStatus.ownerMode ? 'focused' : 'everyone'));
+	let opened = $state.raw(new Set<string>());
+	$effect.pre(() => {
+		void rootId;
+		void archiveStore.treeMode;
+		void effectiveDepth;
+		opened = new Set();
+	});
+
+	function chooseVisibility(id: Visibility) {
+		preference = id;
+		try { localStorage.setItem(preferenceKey, id); } catch { /* Private browsing */ }
+		opened = new Set();
+		userMoved = false;
+		moveTo(homeCamera());
+	}
+
+	function seeAll() {
+		picker = null;
+		depth = 'auto';
+		notablesOpen = false;
+		ui.closePerson();
+		archiveStore.setTreeOrientation('horizontal');
+		archiveStore.setPerspectiveRoot(bundle.probandId);
+		archiveStore.setTreeMode('descendant');
+		userMoved = false;
+		moveTo(fitCamera());
+	}
+
 	// At the store's own depth the canvas renders `archiveStore.treeLayout`
 	// verbatim; other windows ask the same engine for fewer or more generations.
 	const layout = $derived.by<TreeLayoutResult>(() =>
-		effectiveDepth === STORE_DEPTH ? archiveStore.treeLayout! : layoutAt(effectiveDepth)
+		compactOverview ? computeTreeLayout(bundle, {
+			perspective: 'descendant', rootPersonId: rootId, maxGenerationsDown: STORE_DEPTH,
+			nodeWidth: ui.isMobile ? 255 : 480, levelGap: ui.isMobile ? 36 : 84,
+			nodeHeight: 39, siblingGap: 10, spouseGap: 8
+		}) : overview && whole ? whole :
+			effectiveDepth === STORE_DEPTH ? archiveStore.treeLayout! : layoutAt(effectiveDepth)
 	);
 
 	const mode = $derived(layout.perspective);
@@ -107,6 +198,8 @@
 		tier: Tier | null;
 		conf: NodeConfidenceStrength;
 		step: string;
+		linkLabel: string;
+		meter: string;
 		/** Path mode: how well the link from the rung above is evidenced. */
 		stepGrade: EpistemicGrade | undefined;
 		/** Path mode: the link touches a living relative, so it is withheld rather than graded. */
@@ -148,8 +241,15 @@
 		return seen.size;
 	}
 
+	const research = $derived(familyEdition(bundle));
 	const vnodes = $derived.by<VNode[]>(() => {
 		const steps = layout.relationshipPath?.steps ?? [];
+		const adjacent = new Map<string, typeof layout.edges[number]>();
+		for (const edge of layout.edges) {
+			if (edge.kind === 'spouse' || edge.kind === 'partner') continue;
+			adjacent.set(edge.fromOccurrenceId + ':ancestor', edge);
+			adjacent.set(edge.toOccurrenceId + ':descendant', edge);
+		}
 		return layout.nodes.map((node, index) => {
 			const person = node.person;
 			const place = shortPlace(
@@ -162,6 +262,20 @@
 				step &&
 					(person.isLiving || person.isRedactedPlaceholder || above?.isLiving || above?.isRedactedPlaceholder)
 			);
+			const edge = adjacent.get(node.occurrenceId + ':' + node.side);
+			const pair = step ? (step.direction === 'parent'
+				? parentLink(bundle, step.toPersonId, step.fromPersonId)
+				: step.direction === 'child' ? parentLink(bundle, step.fromPersonId, step.toPersonId) : undefined)
+				: edge ? parentLink(bundle, edge.fromPersonId, edge.toPersonId) : undefined;
+			const grade = reviewedGrade(pair);
+			const linkLabel = grade ? GRADE_SHORT[grade] : 'Unrated';
+			const conf = confFor(person);
+			const otherId = edge && (edge.fromPersonId === person.id ? edge.toPersonId : edge.fromPersonId);
+			const other = otherId ? personById(otherId) : undefined;
+			const meter = conf.profile
+				? 'Profile ' + conf.score + '% complete · Best source type · ' + conf.tierLabel +
+					(other ? ' · Link with ' + personDisplayName(other) + ' · ' + linkLabel : '')
+				: conf.tierLabel + ', profile evidence ' + conf.bars + ' of 5';
 			const atEdge =
 				!isPath &&
 				!isFan &&
@@ -180,9 +294,9 @@
 						: lifespan(person),
 				gen: genLabel(person.generation),
 				tier: tierFor(person.id),
-				conf: confFor(person),
+				conf, linkLabel: edge ? linkLabel : '', meter,
 				step: step ? STEP_WORD[step.direction] : '',
-				stepGrade: stepWithheld ? undefined : step?.epistemic,
+				stepGrade: stepWithheld ? undefined : research ? grade : step?.epistemic,
 				stepWithheld,
 				beyond: atEdge ? ancestorCount(person.id) : 0
 			};
@@ -193,12 +307,91 @@
 	const inView = $derived(new Set(layout.nodes.map((n) => n.personId)));
 	const rootNode = $derived(layout.nodes.find((n) => n.side === 'root') ?? layout.nodes[0]);
 
+	// Descendant edges start at one parent. Show the other recorded parent
+	// on the child card when the first parent has multiple partners.
+	function otherParent(node: TreeDisplayNode): string | undefined {
+		if (node.side !== 'descendant' || node.person.isRedactedPlaceholder) return;
+		const parent = nodeByOcc.get(node.parentOccurrenceIds[0] ?? '');
+		if (!parent || parent.spouseOccurrenceIds.length < 2) return;
+		const ids = parentsOf.get(node.personId)?.filter(id => id !== parent.personId);
+		if (ids?.length !== 1) return;
+		const other = personById(ids[0]);
+		return other && !other.isRedactedPlaceholder ? personDisplayName(other) : undefined;
+	}
+
+	const familyChart = $derived(family && rectMode);
+	const branches = $derived(familyChart && visibility !== 'everyone' && !overview
+		? branchOptions(layout, bundle, visibility === 'nearby') : null);
+	const context = $derived.by(() => {
+		if (!familyChart || inView.size >= bundle.people.length) return null;
+		if (!branches) return whole ? surroundingBranches(layout, whole) : connectedBranches(layout, bundle);
+		const ids = new Set(branches.visible);
+		for (const anchor of opened) {
+			for (const id of branches.groups.get(anchor)?.ids ?? []) ids.add(id);
+		}
+		return ids.size ? connectedBranches(layout, bundle, ids) : null;
+	});
+
+	function branchLabel(n: TreeDisplayNode, group: BranchGroup) {
+		const count = group.ids.size;
+		const noun = count === 1 ? group.label : group.label === 'child' ? 'children' : group.label + 's';
+		return (opened.has(n.personId) ? 'Hide ' : 'Show ') + count + ' ' + noun + ' of ' + personDisplayName(n.person);
+	}
+
+	function toggleBranch(anchor: TreeDisplayNode, group: BranchGroup) {
+		const next = new Set(opened);
+		if (next.delete(anchor.personId)) {
+			opened = next;
+			return;
+		}
+		next.add(anchor.personId);
+		opened = next;
+		// Keep the button and new cards on screen without zooming the entire archive out.
+		const added = context?.nodes.filter(n => group.ids.has(n.personId)) ?? [];
+		if (!added.length) return;
+		const b = computeBounds([anchor, ...added]);
+		const fit = fitCamera(b);
+		const k = Math.min(cam.k, Math.max(0.46, fit.k));
+		const place = (pos: number, lo: number, hi: number, min: number, max: number, focus: number) => {
+			const start = min - lo * k;
+			const end = max - hi * k;
+			return start <= end ? clamp(pos, start, end) : clamp((min + max) / 2 - focus * k, end, start);
+		};
+		userMoved = true;
+		moveTo({ k,
+			x: place(cam.x, b.minX, b.maxX, leftInset, stageW - rightInset, anchor.x + anchor.width / 2),
+			y: place(cam.y, b.minY, b.maxY, PAD_TOP, stageH - PAD_BOTTOM, anchor.y + anchor.height / 2)
+		}, true, 240);
+	}
+
+	function fitBranches() {
+		userMoved = true;
+		moveTo(fitCamera(context ? computeBounds([...layout.nodes, ...context.nodes]) : layout.bounds));
+	}
+
+	function focusRelative(personId: string) {
+		if (moved) return;
+		ui.closePerson();
+		depth = 'auto';
+		archiveStore.setTreeMode('hourglass');
+		viewAs(personId);
+	}
+
 	// --- Edges ---
 
 	function elbow(a: TreeDisplayNode, b: TreeDisplayNode, edge: TreeDisplayEdge): string {
 		const spouse = edge.kind === 'spouse' || edge.kind === 'partner';
 		let alongX = !vertical;
 		if (spouse) alongX = Math.abs(a.x - b.x) > Math.abs(a.y - b.y);
+		// Route separated partners around intervening cards, never through them.
+		if (spouse && !alongX && Math.abs(a.y - b.y) > Math.max(a.height, b.height) + 24) {
+			const x = Math.min(a.x, b.x) - 11;
+			return `M${a.x} ${a.y + a.height/2}H${x}V${b.y + b.height/2}H${b.x}`;
+		}
+		if (spouse && alongX && Math.abs(a.x - b.x) > Math.max(a.width, b.width) + 24) {
+			const y = Math.min(a.y, b.y) - 11;
+			return `M${a.x + a.width/2} ${a.y}V${y}H${b.x + b.width/2}V${b.y}`;
+		}
 		if (alongX) {
 			const [l, r] = a.x <= b.x ? [a, b] : [b, a];
 			const sx = l.x + l.width;
@@ -233,7 +426,7 @@
 			out.push({
 				id: edge.id,
 				d: elbow(a, b, edge),
-				epistemic: edge.epistemic,
+				epistemic: research ? reviewedGrade(parentLink(bundle, edge.fromPersonId, edge.toPersonId)) ?? 'unrated' : edge.epistemic,
 				spouse: edge.kind === 'spouse' || edge.kind === 'partner'
 			});
 		}
@@ -312,22 +505,47 @@
 		return `M${Math.cos(a0) * r} ${Math.sin(a0) * r}A${r} ${r} 0 ${large} 1 ${Math.cos(a1) * r} ${Math.sin(a1) * r}`;
 	}
 
-	// Labels are sized in screen pixels, so recompute only on coarse zoom steps.
+	function fanInitials(name: string) {
+		const words = name.toUpperCase().split(/\s+/u);
+		return words[0]!.charAt(0) + (words.length > 1 ? words.at(-1)!.charAt(0) : '');
+	}
+	const fanParents = $derived(isFan
+		? layout.nodes.filter(n => n.generation === 1).sort((a, b) => a.x - b.x)
+		: []);
+	const hubLines = $derived.by(() => {
+		if (!isFan || !rootNode?.fan) return [];
+		const name = personDisplayName(rootNode.person);
+		const width = rootNode.fan.outerRadius * 2 * cam.k;
+		if (width < 21) return [];
+		if (rootNode.person.isRedactedPlaceholder) return [width >= 76 ? 'Protected' : '•'];
+		if (width < 60) return [fanInitials(name)];
+		const limit = Math.floor((width - 16) / 8);
+		const words = name.split(/\s+/u);
+		if (name.length > limit && words.length > 1) {
+			return [words[0]!, words.at(-1)!].map(word => shortName(word, limit));
+		}
+		return [shortName(name, limit)];
+	});
+
+	// Recompute label sizes only on coarse zoom steps.
 	const labelK = $derived(Math.max(0.05, Math.round(cam.k * 16) / 16));
 
 	const fanLabels = $derived.by(() => {
 		if (!isFan) return [];
 		const k = labelK;
-		const out: Array<{ id: string; text: string; transform: string; dark: boolean; tier: Tier | null }> = [];
+		const out: Array<{ id: string; text: string; transform: string; tier: Tier | null }> = [];
 		for (const v of vnodes) {
 			const fan = v.node.fan;
 			if (!fan) continue;
 			if (fan.innerRadius <= 0) continue;
 			const midR = (fan.innerRadius + fan.outerRadius) / 2;
-			const arc = (fan.endAngle - fan.startAngle) * midR * k;
+			// Straight text must stay within the outer circle, including on a small phone.
+			const radius = midR * k;
+			const chord = 2 * Math.sqrt(Math.max(0, (fan.outerRadius * k - 2) ** 2 - (radius + 6) ** 2));
+			const arc = Math.min(chord, (fan.endAngle - fan.startAngle) * radius);
 			const ring = (fan.outerRadius - fan.innerRadius) * k;
 			const full = v.name;
-			const short = shortName(v.node.person.displayName, 13);
+			const short = v.node.person.isRedactedPlaceholder ? 'Protected' : shortName(v.name, 13);
 			const widthOf = (s: string) => s.length * 6.1 + 6;
 			let text = '';
 			let tangential = false;
@@ -339,23 +557,21 @@
 				tangential = true;
 			} else if (arc >= 12 && ring >= widthOf(short)) {
 				text = short;
+			} else if (ring >= 17 && arc >= 28 && !v.node.person.isRedactedPlaceholder) {
+				const first = full.split(/\s+/u)[0]!;
+				text = widthOf(first) <= arc ? first : fanInitials(full);
+				tangential = true;
 			} else {
 				continue;
 			}
 			let deg = (fan.midAngle * 180) / Math.PI;
-			if (tangential) {
-				deg += 90;
-				const norm = ((deg % 360) + 360) % 360;
-				if (norm > 90 && norm < 270) deg += 180;
-			} else {
-				const norm = ((deg % 360) + 360) % 360;
-				if (norm > 90 && norm < 270) deg += 180;
-			}
+			if (tangential) deg += 90;
+			const norm = ((deg % 360) + 360) % 360;
+			if (norm > 90 && norm < 270) deg += 180;
 			out.push({
 				id: v.id,
 				text,
 				transform: `translate(${v.node.x} ${v.node.y}) rotate(${deg}) scale(${1 / k})`,
-				dark: v.tier === 1 || v.conf.bars >= 4,
 				tier: v.tier
 			});
 		}
@@ -450,7 +666,7 @@
 	const axis = $derived.by(() => {
 		if (isFan || isPath) return [];
 		const levels = new Map<number, { pos: number; gens: Map<number, number>; years: number[] }>();
-		for (const n of layout.nodes) {
+		for (const n of [...layout.nodes, ...(context?.nodes ?? [])]) {
 			if (n.side === 'spouse') continue;
 			let level = levels.get(n.generation);
 			if (!level) {
@@ -495,7 +711,18 @@
 
 	// --- Relationship path: a lineage is only as certain as its least certain link ---
 
+	const pathReview = $derived.by(() => {
+		if (!research || !isPath || !layout.relationshipPath?.found) return null;
+		const steps = vnodes.slice(1);
+		if (!steps.length) return null;
+		const visible = steps.filter(v => !v.stepWithheld);
+		const graded = visible.filter(v => v.stepGrade !== undefined);
+		const worst = graded.sort((a,b) => GRADE_ORDER.indexOf(b.stepGrade!) - GRADE_ORDER.indexOf(a.stepGrade!))[0];
+		return { ungraded: visible.length - graded.length, withheld: steps.length - visible.length,
+			count: graded.length, worst: worst?.stepGrade };
+	});
 	const weakest = $derived.by(() => {
+		if (research) return null;
 		const path = layout.relationshipPath;
 		if (!isPath || !path?.found || path.steps.length === 0) return null;
 		interface Link {
@@ -590,12 +817,11 @@
 
 	const leftInset = $derived(!ui.isMobile && notablesOpen ? 304 : 20);
 	// Room for the "+N ancestors" chips that hang off the outermost column.
-	const rightInset = $derived(ui.isMobile ? 20 : 84);
+	const rightInset = $derived(ui.isMobile || isFan ? 20 : 84);
 	const PAD_TOP = 52;
 	const PAD_BOTTOM = 70;
 
-	function fitCamera(): Cam {
-		const b = layout.bounds;
+	function fitCamera(b = layout.bounds): Cam {
 		const availW = Math.max(120, stageW - leftInset - rightInset);
 		const availH = Math.max(120, stageH - PAD_TOP - PAD_BOTTOM);
 		const padTop = PAD_TOP;
@@ -616,6 +842,7 @@
 	 */
 	function homeCamera(): Cam {
 		const fit = fitCamera();
+		if (overview) return fit;
 		const root = rootNode;
 		if (!root || isFan || isPath || layout.nodes.length <= 3 || fit.k >= 0.45) {
 			return isFan ? fit : { ...fit, k: Math.min(fit.k, 1), ...recentre(fit, Math.min(fit.k, 1)) };
@@ -636,9 +863,20 @@
 					y: PAD_TOP + availH / 2 - cy * k
 				};
 			}
-			const k = ui.isMobile ? 0.62 : 0.8;
+			// On a narrow screen keep both generations legible, even if
+			// the full ancestor tree extends past the right edge.
+			if (family && ui.isMobile && root.childOccurrenceIds.length > 0 && layout.maxGenerationDown === 1) {
+				const width = root.x + root.width - b.minX;
+				const k = clamp(availW / width, 0.46, 0.68);
+				return { k, x: leftInset - b.minX * k, y: PAD_TOP + availH / 2 - cy * k };
+			}
 			const left = b.minX < root.x - 1;
 			const right = b.maxX > root.x + root.width + 1;
+			// Reserve room for both parent cards and their branch buttons on narrow phones.
+			const parent = !left && right && family && ui.isMobile
+				? layout.nodes.find(n => n.generation === 1) : undefined;
+			const k = parent ? clamp((stageW - leftInset - 20) / (parent.x + parent.width + 58 - root.x), 0.46, 0.62)
+				: ui.isMobile ? 0.62 : 0.8;
 			const x =
 				left && right
 					? leftInset + availW * 0.42 - cx * k
@@ -718,6 +956,7 @@
 		const node = occ ? nodeByOcc.get(occ) : undefined;
 		if (open) ui.openPerson(personId);
 		if (node) centreOn(node, ui.isMobile ? 0.62 : 0.8);
+		else if (!open && family) ui.viewAs(personId);
 	}
 
 	// "Auto" depth is settled once per question (mode, focal person, axis) so
@@ -793,7 +1032,11 @@
 		if (!request || !stageReady) return;
 		untrack(() => {
 			// Let a pending camera reset land first, then travel to the person.
-			requestAnimationFrame(() => jumpTo(request.personId, false));
+			requestAnimationFrame(() => {
+				if (ui.treeFocus !== request || archiveStore.activeView !== 'tree') return;
+				ui.treeFocus = null;
+				if (archiveStore.selectedPersonId === request.personId) jumpTo(request.personId, false);
+			});
 		});
 	});
 
@@ -945,6 +1188,10 @@
 
 	function onNodeClick(v: VNode) {
 		if (moved) return;
+		if (compactOverview && ui.isMobile && cam.k < 0.6) {
+			centreOn(v.node, 0.82);
+			return;
+		}
 		ui.openPerson(v.node.personId);
 	}
 
@@ -960,7 +1207,7 @@
 		const step = 80;
 		if (event.key === '+' || event.key === '=') zoomStep(1.3);
 		else if (event.key === '-') zoomStep(1 / 1.3);
-		else if (event.key === '0') moveTo(fitCamera());
+		else if (event.key === '0') fitBranches();
 		else if (event.key === 'ArrowLeft') cam = { ...cam, x: cam.x + step };
 		else if (event.key === 'ArrowRight') cam = { ...cam, x: cam.x - step };
 		else if (event.key === 'ArrowUp') cam = { ...cam, y: cam.y + step };
@@ -1021,6 +1268,7 @@
 		const add = (p: PublicPerson | undefined) => {
 			if (p && !list.some((x) => x.id === p.id)) list.push(p);
 		};
+		add(viewer);
 		add(personById(bundle.probandId));
 		add(personById(archiveStore.selectedPersonId));
 		for (const n of tier1) add(n.person);
@@ -1038,6 +1286,38 @@
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && (picker = null)} />
 
+<dialog class="viewer-dialog" bind:this={chooser} aria-labelledby="choose-title"
+	onclose={() => { choosing = false; archiveStore.skipViewer(); }}>
+	{#if choosing}
+		<div class="viewer-intro">
+			<p class="kicker">{family && !archiveStore.intakeStatus.ownerMode ? bundle.title : 'Your family tree'}</p>
+			<h2 id="choose-title" class="serif">Who are you?</h2>
+			<p>Choose your name to start the tree with you. This tab remembers your choice until you sign out or close it.</p>
+		</div>
+		<div class="viewer-search">
+			<PersonPicker
+				autofocus={!ui.isMobile}
+				placeholder="Search by name or nickname"
+				suggestions={bundle.people.filter(p => !p.isRedactedPlaceholder).sort((a,b) => a.displayName.localeCompare(b.displayName, undefined, { ignorePunctuation: true, sensitivity: 'base' }))}
+				suggestionsLabel="Family members"
+				limit={bundle.people.length}
+				onpick={goHome}
+			/>
+		</div>
+		<div class="viewer-actions">
+			{#if viewer}
+				<button class="btn btn--ghost" type="button" onclick={() => {
+					archiveStore.clearViewer();
+					goHome();
+				}}>Clear my choice</button>
+			{/if}
+			<button class="btn" type="button" onclick={() => chooser.close()}>
+				{viewer ? 'Cancel' : 'Explore without choosing'}
+			</button>
+		</div>
+	{/if}
+</dialog>
+
 <div class="tree-view view-in">
 	<!-- Toolbar -->
 	<div class="toolbar">
@@ -1045,8 +1325,7 @@
 			{#each MODES as m (m.id)}
 				<button type="button" aria-pressed={mode === m.id} onclick={() => setMode(m.id)} title={m.label}>
 					<Icon name={m.icon} size={14} />
-					<span class="mode-full">{m.label}</span>
-					<span class="mode-short">{m.short}</span>
+					<span>{m.label}</span>
 				</button>
 			{/each}
 		</div>
@@ -1057,12 +1336,14 @@
 				<button
 					type="button"
 					class="btn persp-btn"
+					aria-label="View tree as {rootPerson ? personDisplayName(rootPerson) : 'another person'}"
+					title={rootPerson ? personDisplayName(rootPerson) : 'Choose a person'}
 					aria-haspopup="dialog"
 					aria-expanded={picker === 'root'}
 					onclick={() => (picker = picker === 'root' ? null : 'root')}
 				>
 					<Icon name="target" size={14} />
-					<span class="truncate">{rootPerson ? personDisplayName(rootPerson) : 'Choose a person'}</span>
+					<span class="truncate">{#if rootPerson}<PersonName person={rootPerson} />{:else}Choose a person{/if}</span>
 					<Icon name="chevron-down" size={13} />
 				</button>
 				{#if picker === 'root'}
@@ -1071,17 +1352,26 @@
 							autofocus
 							placeholder="View the tree as…"
 							suggestions={rootSuggestions}
-							suggestionsLabel="Home, selected & notable"
+							suggestionsLabel="Starting points"
 							excludeId={isPath ? null : rootId}
 							onpick={viewAs}
 						/>
+						{#if family}
+							<button type="button" class="change-person" onclick={openChooser}>
+								{viewer ? 'Choose a different starting person' : 'Choose who I am'}
+							</button>
+						{/if}
 					</div>
 				{/if}
 			</div>
-			{#if rootId !== bundle.probandId}
-				<button type="button" class="icon-btn icon-btn--line" title="Back to the home person" aria-label="Back to the home person" onclick={() => viewAs(bundle.probandId)}>
-					<Icon name="home" size={15} />
+			{#if family && !viewer}
+				<button type="button" class="btn choose-me" onclick={openChooser} aria-haspopup="dialog">Find me</button>
+			{:else if rootId !== archiveStore.homeId || isPath || overview}
+				<button type="button" class="btn choose-me" title="Return to {viewer ? personDisplayName(viewer) : 'the archive starting person'}" onclick={() => goHome()}>
+					<Icon name="home" size={14} /> {viewer ? 'Back to me' : 'Back to start'}
 				</button>
+			{:else if viewer}
+				<button type="button" class="btn choose-me" onclick={openChooser} aria-haspopup="dialog" title="Change your starting person">Switch person</button>
 			{/if}
 		</div>
 
@@ -1104,7 +1394,7 @@
 					disabled={isPath}
 					onchange={(e) => (depth = e.currentTarget.value === 'auto' ? 'auto' : Number(e.currentTarget.value))}
 				>
-					<option value="auto">Auto · {effectiveDepth} generations</option>
+					<option value="auto">Auto · {overview ? layout.maxGenerationDown + 1 : Math.min(deepest, effectiveDepth)} generations</option>
 					{#each depthOptions as option (option)}
 						<option value={String(option)}>
 							{option === deepest ? `All ${option} generations` : `${option} generations back`}
@@ -1114,12 +1404,12 @@
 			</label>
 			<button
 				type="button"
-				class="btn notables-toggle"
+				class="btn notables-toggle" aria-label="Notables" title="Notable people"
 				aria-pressed={notablesOpen}
 				onclick={() => (notablesOpen = !notablesOpen)}
 			>
 				<TierMark tier={1} size={10} />
-				Notables
+				<span class="notables-text">Notables</span>
 			</button>
 		</div>
 
@@ -1140,6 +1430,44 @@
 		</div>
 	</div>
 
+	{#if familyChart}
+		<div class="scope-bar">
+			<span class="kicker scope-label">Visibility</span>
+			<div class="seg visibility" role="group" aria-label="Tree visibility">
+				{#each choices as choice (choice.id)}
+					<button type="button" aria-pressed={visibility === choice.id} title={choice.hint}
+						onclick={() => chooseVisibility(choice.id)}>{choice.name}</button>
+				{/each}
+			</div>
+			{#if research}<span class="reading-key" title="Open a profile to see missing details, sources and individual relationship reviews.">Profile % · Source · Link</span>{/if}
+			<span class="scope-hint" aria-live="polite">
+				{#if overview}
+					Whole family · {inView.size} people
+				{:else}
+					{inView.size} in focus{#if context?.nodes.length} · {context.nodes.length} in gray{/if}
+					{#if branches?.groups.size} · Use + to open a branch{/if}
+				{/if}
+			</span>
+			{#if opened.size}
+				<button type="button" class="btn scope-action" onclick={() => chooseVisibility(visibility)}>Collapse all</button>
+			{:else if whole && !overview}
+				<button type="button" class="btn btn--primary scope-action" onclick={seeAll}>
+					<Icon name="users" size={14} /> See all {bundle.people.length}
+				</button>
+			{:else if zoomTier === 'galaxy' && !overview}
+				<button type="button" class="btn scope-action" onclick={() => { userMoved = false; moveTo(homeCamera()); }}>Refocus</button>
+			{:else if context?.nodes.length}
+				<button type="button" class="btn scope-action" onclick={fitBranches}>
+					<Icon name="fit" size={14} /> Fit branches
+				</button>
+			{:else if !overview}
+				<span class="scope-total num">{inView.size} {inView.size === 1 ? 'person' : 'people'}</span>
+			{:else if compactOverview && ui.isMobile && cam.k < 0.6}
+				<span class="scope-total">Tap to zoom</span>
+			{/if}
+		</div>
+	{/if}
+
 	<!-- Stage -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div
@@ -1158,7 +1486,15 @@
 	>
 		{#if isPath}
 			<div class="ladder scroll-y" data-no-pan style:padding-left="{leftInset}px">
-				{#if weakest}
+				{#if pathReview}
+					<section class="weak" aria-label="Relationship reviews">
+						<p class="kicker weak-kicker">Relationship reviews</p>
+						<p class="weak-text">{pathReview.count} reviewed · {pathReview.ungraded} unrated · {pathReview.withheld} withheld</p>
+						{#if pathReview.worst}
+							<p class="weak-text">Lowest reviewed grade · {GRADE_LABEL[pathReview.worst]}</p>
+						{/if}
+					</section>
+				{:else if weakest}
 					<section class={['weak', weakest.sound && 'sound']} data-grade={weakest.grade} aria-label="Weakest link in this relationship">
 						<p class="kicker weak-kicker">
 							{#if weakest.sound}
@@ -1176,20 +1512,24 @@
 						{:else}
 							<p class="weak-title serif">
 								{#if weakest.direction === 'spouse'}
-									{cleanName(weakest.from.displayName)} <span class="weak-rel">married</span>
-									{cleanName(weakest.to.displayName)}
+									<PersonName person={weakest.from} /> <span class="weak-rel">married</span>
+									<PersonName person={weakest.to} />
 								{:else}
-									{cleanName(weakest.elder.displayName)} <span class="weak-rel">as parent of</span>
-									{cleanName(weakest.younger.displayName)}
+									<PersonName person={weakest.elder} /> <span class="weak-rel">as parent of</span>
+									<PersonName person={weakest.younger} />
 								{/if}
 							</p>
 							<p class="weak-text">
 								Graded <strong>{GRADE_LABEL[weakest.grade]}</strong> — {GRADE_NOTE[weakest.grade].toLowerCase()}.
-								The whole relationship is only as certain as this one step.
+								{#if family}
+									This is an automatic tree estimate. Check the original relationship review before relying on it.
+								{:else}
+									The whole relationship is only as certain as this one step.
+								{/if}
 							</p>
 							<div class="weak-foot">
 								<span class="weak-meter">
-									<span class="weak-who truncate">{cleanName(weakest.subject.displayName)}</span>
+									<span class="weak-who truncate"><PersonName person={weakest.subject} /></span>
 									<ConfidenceMeter conf={confFor(weakest.subject)} variant="score" size="sm" />
 								</span>
 								<span class="weak-actions">
@@ -1221,11 +1561,13 @@
 									data-weakest={weak ? '' : undefined}
 								>
 									<Icon name={v.step === 'child' ? 'arrow-down' : v.step === 'spouse' ? 'swap' : 'arrow-up'} size={12} />
-									<span class="kicker">{v.step === 'spouse' ? 'married' : `${v.step} of the above`}</span>
+									<span class="kicker">{v.step === 'spouse' ? 'partner of the above' : `${v.step} of the above`}</span>
 									{#if v.stepGrade}
 										<span class="step-grade">{GRADE_LABEL[v.stepGrade]}</span>
 									{:else if v.stepWithheld}
 										<span class="step-grade">Withheld, not graded</span>
+									{:else if research}
+										<span class="step-grade">Unrated</span>
 									{/if}
 									{#if weak}<span class="tag tag--solid">Weakest link</span>{/if}
 								</div>
@@ -1246,7 +1588,7 @@
 								>
 									<span class="rung-mark">{#if v.tier}<TierMark tier={v.tier} size={10} />{/if}</span>
 									<span class="rung-body">
-										<span class={['rung-name truncate', v.tier === 1 && 'serif']}>{v.name}</span>
+										<span class={['rung-name truncate', v.tier === 1 && 'serif']}><PersonName person={v.node.person} /></span>
 										<span class="num rung-sub truncate">{v.sub}</span>
 									</span>
 									{#if !v.node.person.isRedactedPlaceholder}
@@ -1266,13 +1608,16 @@
 						<circle class="fan-ring" r={ring.r} />
 					{/each}
 					{#each vnodes as v (v.id)}
+						{const line = $derived(v.node.fan?.lineLabel ? ' · ' + v.node.fan.lineLabel : '')}
 						<!-- svelte-ignore a11y_click_events_have_key_events -->
 						<path
 							role="button"
 							tabindex="-1"
-							aria-label={v.node.person.isRedactedPlaceholder
-								? `${v.name}, ${v.gen}, details withheld`
-								: `${v.name}, ${v.gen}, ${v.conf.tierLabel}`}
+							aria-label={v.name + line + ', ' + v.gen + ', ' + (v.node.person.isRedactedPlaceholder ? 'details withheld' : v.conf.tierLabel)}
+							data-line={v.node.fan?.line}
+							data-branch={v.node.fan?.branch}
+							data-generation={v.node.generation}
+							style:--fade={Math.max(0, v.node.generation - 1) * 12 + '%'}
 							class={[
 								'slice',
 								v.node.side === 'root' && 'root',
@@ -1281,17 +1626,17 @@
 								v.node.isRepeatOccurrence && 'repeat'
 							]}
 							data-bars={v.conf.bars}
-							data-grade={v.conf.epistemic}
+							data-grade={v.conf.profile ? 'completeness' : v.conf.epistemic}
 							data-tier={v.tier}
 							d={slicePath(v.node)}
 							onclick={() => onNodeClick(v)}
 						>
 							<title>{v.node.person.isRedactedPlaceholder
-								? `${v.name} · ${v.gen} · Details withheld`
-								: `${v.name} · ${v.gen} · ${lifespan(v.node.person)} · ${v.conf.tierLabel} (${v.conf.score})`}</title>
+								? `${v.name}${line} · ${v.gen} · Details withheld`
+								: `${v.name}${line} · ${v.gen} · ${lifespan(v.node.person)} · ${v.conf.tierLabel} (${v.conf.score})`}</title>
 						</path>
-						{#if v.tier === 2 && v.node.side !== 'root'}
-							<path class="marquee-arc" d={outerArc(v.node)} />
+						{#if (v.tier === 1 || v.tier === 2) && v.node.side !== 'root'}
+							<path class="marquee-arc" data-tier={v.tier} d={outerArc(v.node)} />
 						{/if}
 					{/each}
 					{#each vnodes as v (v.id)}
@@ -1301,17 +1646,17 @@
 					{/each}
 					{#each fanLabels as label (label.id)}
 						<text
-							class={['fan-label', label.dark && 'dark', label.tier === 1 && 'marquee']}
+							class={['fan-label', label.tier === 1 && 'marquee']}
 							transform={label.transform}
 							text-anchor="middle"
 							dominant-baseline="central"
 						>{label.text}</text>
 					{/each}
-					{#if rootNode && (rootNode.fan?.outerRadius ?? 0) * 2 * cam.k >= 96}
-						<text class="fan-root" transform="scale({1 / Math.max(cam.k, 0.3)})" text-anchor="middle" dominant-baseline="central">
-							{shortName(personDisplayName(rootNode.person), 16)}
-						</text>
-					{/if}
+					{#each hubLines as word, i (i)}
+						<text class="fan-root" transform="scale({1 / Math.max(cam.k, 0.3)})"
+							y={(i - (hubLines.length - 1) / 2) * 15}
+							text-anchor="middle" dominant-baseline="central">{word}</text>
+					{/each}
 					{#each cam.k >= 0.4 ? fanRings : [] as ring (ring.gen)}
 						<text
 							class="fan-gen"
@@ -1321,6 +1666,9 @@
 						>{ring.label}</text>
 					{/each}
 				{:else}
+					{#each context?.edges ?? [] as link (link.edge.id)}
+						<path class="edge context-line" d={elbow(link.a, link.b, link.edge)} />
+					{/each}
 					{#each edges as edge (edge.id)}
 						<path
 							class={['edge', edge.spouse && 'spouse', (isPath || lineage.edgeIds.has(edge.id)) && 'lineage']}
@@ -1335,15 +1683,17 @@
 		{#if !isFan}
 			<div
 				class="world"
-				data-zoom={zoomTier}
+				data-zoom={compactOverview ? 'overview' : zoomTier}
 				data-vertical={vertical ? '' : undefined}
 				style:transform="translate({cam.x}px, {cam.y}px) scale({cam.k})"
 				style:--k={cam.k}
 			>
 				{#each vnodes as v (v.id)}
+					{const parentName = $derived(otherParent(v.node))}
 					<div
 						class={[
 							'node',
+							compactOverview && viewer?.id === v.node.personId && 'mine',
 							v.node.side === 'root' && 'root',
 							archiveStore.selectedPersonId === v.node.personId && 'selected',
 							lineage.nodes.has(v.id) && 'lineage',
@@ -1351,7 +1701,7 @@
 							v.node.person.isRedactedPlaceholder && 'protected'
 						]}
 						data-bars={v.conf.bars}
-						data-grade={v.conf.epistemic}
+						data-grade={v.conf.profile ? 'completeness' : v.conf.epistemic}
 						data-tier={v.tier}
 						style:left="{v.node.x}px"
 						style:top="{v.node.y}px"
@@ -1361,20 +1711,25 @@
 						tabindex="0"
 						aria-label={v.node.person.isRedactedPlaceholder
 							? `${v.name}, ${v.gen}, details withheld.`
-							: `${v.name}, ${v.gen}, ${v.sub}. ${v.conf.tierLabel}, strength ${v.conf.bars} of 5.`}
+							: `${v.name}, ${v.gen}, ${v.sub}. ${v.meter}.`}
 						aria-pressed={archiveStore.selectedPersonId === v.node.personId}
 						onclick={() => onNodeClick(v)}
 						onkeydown={(e) => onNodeKey(e, v)}
 						ondblclick={() => viewAs(v.node.personId)}
 					>
+						{#if compactOverview}
+							<span class="overview-name truncate" title={v.name}>{viewer?.id === v.node.personId ? 'You · ' : ''}<PersonName person={v.node.person} /></span>
+						{:else}
 						{#if v.step}<span class="n-step kicker">{v.step}</span>{/if}
 						<span class="n-top">
 							{#if v.tier}<span class="n-mark"><TierMark tier={v.tier} size={10} /></span>{/if}
-							<span class="n-name">{v.name}</span>
+							<span class="n-name"><PersonName person={v.node.person} /></span>
 							<span class="n-gen num">{v.gen}</span>
 						</span>
-						<span class="n-sub num">{v.sub}</span>
-						<span class="n-foot">
+						<span class="n-sub num" title={parentName ? 'Other parent listed in the tree: ' + parentName : undefined}>
+							{parentName ? 'Other parent · ' + parentName : v.sub}
+						</span>
+						<span class="n-foot" title={v.node.person.isRedactedPlaceholder ? undefined : v.meter}>
 							{#if v.node.person.isRedactedPlaceholder}
 								<span class="n-grade">Protected</span>
 								{#if v.node.isRepeatOccurrence}
@@ -1386,6 +1741,11 @@
 								<span class="n-bars" aria-hidden="true">
 									{#each [1, 2, 3, 4, 5] as n (n)}<i class={[n <= v.conf.bars && 'on']}></i>{/each}
 								</span>
+								{#if v.conf.profile}
+									<span class="completion num">{v.conf.score}%</span>
+									<span class="n-grade source-kind">{v.conf.tierLabel}</span>
+									{#if v.linkLabel}<span class="link-grade">{v.linkLabel}</span>{/if}
+								{:else}
 								<span class="n-grade">{v.conf.tierLabel}</span>
 								{#if v.node.isRepeatOccurrence}
 									<span class="n-repeat" title="Appears earlier in this view (pedigree collapse)">
@@ -1394,12 +1754,13 @@
 								{:else}
 									<span class="n-src num">{v.conf.sourceCount} src</span>
 								{/if}
+								{/if}
 							{/if}
 						</span>
 						{#if v.tier === 1 || v.node.side === 'root'}
 							<span class="n-landmark">{v.node.side === 'root' ? shortName(v.name, 22) : v.name}</span>
 						{/if}
-						{#if v.beyond > 0}
+						{#if v.beyond > 0 && !branches}
 							<button
 								type="button"
 								class="n-beyond num"
@@ -1428,7 +1789,28 @@
 								<Icon name="target" size={13} />
 							</button>
 						{/if}
+						{/if}
 					</div>
+					{const group = $derived(branches?.groups.get(v.node.personId))}
+					{#if group && !v.node.isRepeatOccurrence && zoomTier !== 'galaxy'}
+						<button type="button" data-no-pan class="branch-chip num"
+							style:left="{v.node.x + (vertical ? v.node.width / 2 : v.node.width + 30)}px"
+							style:top="{v.node.y + (vertical ? -25 : v.node.height / 2)}px"
+							aria-label={branchLabel(v.node, group)} title={branchLabel(v.node, group)}
+							aria-expanded={opened.has(v.node.personId)} onclick={() => toggleBranch(v.node, group)}>
+							{opened.has(v.node.personId) ? '−' : '+'}{group.ids.size}
+						</button>
+					{/if}
+				{/each}
+				{#each context?.nodes ?? [] as n (n.personId)}
+					<button type="button" class="context-card"
+						style:left="{n.x}px" style:top="{n.y}px"
+						style:width="{n.width}px" style:height="{n.height}px"
+						title="Explore {personDisplayName(n.person)}’s branch"
+						aria-label="Explore the branch of {personDisplayName(n.person)}"
+						onclick={() => focusRelative(n.personId)}>
+						<span class="truncate"><PersonName person={n.person} /></span>
+					</button>
 				{/each}
 			</div>
 		{/if}
@@ -1468,13 +1850,13 @@
 					<span class="path-label serif">No recorded connection</span>
 				{/if}
 				<span class="path-ends">
-					<span class="truncate">{rootPerson ? personDisplayName(rootPerson) : ''}</span>
+					<span class="truncate">{#if rootPerson}<PersonName person={rootPerson} />{/if}</span>
 					<button type="button" class="icon-btn" title="Swap direction" aria-label="Swap the two people" onclick={swapPath}>
 						<Icon name="swap" size={14} />
 					</button>
 					<span class="pop-anchor">
 						<button type="button" class="btn btn--sm" aria-expanded={picker === 'target'} onclick={() => (picker = picker === 'target' ? null : 'target')}>
-							<span class="truncate">{pathTarget ? personDisplayName(pathTarget) : 'Choose a person'}</span>
+							<span class="truncate">{#if pathTarget}<PersonName person={pathTarget} />{:else}Choose a person{/if}</span>
 							<Icon name="chevron-down" size={12} />
 						</button>
 						{#if picker === 'target'}
@@ -1497,7 +1879,7 @@
 			</div>
 		{/if}
 
-		{#if descendantEmpty || pathMissing}
+		{#if (descendantEmpty && !familyChart) || pathMissing}
 			<div class="empty-card float" data-no-pan>
 				<p class="kicker">{descendantEmpty ? 'No descendants on record' : 'No connection found'}</p>
 				<p class="empty-text serif">
@@ -1536,7 +1918,7 @@
 				<span class="num zoom-pct" aria-live="off">{Math.round(cam.k * 100)}%</span>
 				<button type="button" class="icon-btn" aria-label="Zoom out" onclick={() => zoomStep(1 / 1.4)}><Icon name="minus" size={15} /></button>
 				<span class="zoom-sep"></span>
-				<button type="button" class="icon-btn" title="Fit everything" aria-label="Fit the whole tree" onclick={() => { userMoved = true; moveTo(fitCamera()); }}><Icon name="fit" size={15} /></button>
+				<button type="button" class="icon-btn" title="Fit everything" aria-label="Fit the whole tree" onclick={fitBranches}><Icon name="fit" size={15} /></button>
 				<button type="button" class="icon-btn" title="Back to the focal person" aria-label="Recentre on the focal person" onclick={() => { userMoved = false; moveTo(homeCamera()); }}><Icon name="target" size={15} /></button>
 			</div>
 			{#if layout.nodes.length > 3 && clipped}
@@ -1580,14 +1962,29 @@
 
 		{/if}
 
+		{#if isFan}
+			<div class="fan-key" style:--rail={notablesOpen && !ui.isMobile ? '284px' : '0px'}>
+				{#each fanParents as parent (parent.occurrenceId)}
+					<span data-line={parent.fan?.line}>
+						<i aria-hidden="true"></i>{parent.fan?.lineLabel}
+					</span>
+				{:else}
+					<span>No parents on record</span>
+				{/each}
+			</div>
+		{:else if familyChart}
+			{#if descendantEmpty}
+				<div class="no-children float" data-no-pan>No descendants on record</div>
+			{/if}
+		{:else}
 		<!-- Legend -->
 		<div class="legend float" data-no-pan>
 			<span class="legend-group">
-				<span class="kicker">Ink · confidence</span>
+				<span class="kicker">Evidence bars</span>
 				<span class="legend-ramp" aria-hidden="true">
 					{#each [1, 2, 3, 4, 5] as n (n)}<i data-bars={n}></i>{/each}
 				</span>
-				<span class="legend-note">weak → verified</span>
+				<span class="legend-note">more bars, stronger evidence</span>
 			</span>
 			<span class="legend-group">
 				<span class="kicker">Blue · significance</span>
@@ -1599,6 +1996,7 @@
 				</span>
 			</span>
 		</div>
+		{/if}
 	</div>
 </div>
 
@@ -1642,7 +2040,7 @@
 				jumpTo(person.id);
 			}}
 		>
-			<span class={['rail-name truncate', tier === 1 && 'serif']}>{cleanName(person.displayName)}</span>
+			<span class={['rail-name truncate', tier === 1 && 'serif']}><PersonName {person} /></span>
 			<span class="rail-meta">
 				<span class="num">{genLabel(person.generation)} · {lifespan(person)}</span>
 				<ConfidenceMeter {conf} variant="bars" size="sm" />
@@ -1699,22 +2097,59 @@
 		container-type: inline-size;
 	}
 
+	.viewer-dialog {
+		margin: auto;
+		padding: 0;
+		width: min(430px, 100vw - 28px);
+		max-height: calc(100dvh - 32px);
+		overflow: auto;
+		color: var(--ink);
+		background: var(--paper);
+		border: 1px solid var(--line);
+		border-radius: 14px;
+		box-shadow: 0 16px 64px #0002;
+	}
+	.viewer-dialog::backdrop { background: rgb(12 24 42 / 30%); }
+	.viewer-intro { padding: 22px 22px 16px; }
+	.viewer-intro .kicker { color: var(--accent); }
+	.viewer-intro h2 { font-size: 30px; font-weight: 500; margin: 6px 0; }
+	.viewer-intro p:last-child { color: var(--ink-2); line-height: 1.5; font-size: 14px; }
+	.viewer-search { margin: 0 16px; border: 1px solid var(--line-strong); border-radius: var(--r-md); }
+	.viewer-search :global(.picker-list) { max-height: min(270px, 36dvh); }
+	.viewer-search :global(.picker-input) { font-size: 16px; }
+	.viewer-search :global(.picker-field) { height: 46px; }
+	.viewer-search :global(.picker-field:focus-within) { border-color: var(--accent); }
+	.viewer-actions { display: flex; padding: 14px 16px; justify-content: space-between; gap: 6px; }
+	.viewer-actions .btn:only-child { width: 100%; }
+	.change-person {
+		width: 100%;
+		color: var(--accent);
+		border-top: 1px solid var(--line);
+		padding: 12px;
+		text-align: left;
+		font-size: 13px;
+	}
+	.choose-me { color: var(--accent); flex: none; }
+
 	/* --- Toolbar --- */
 	.toolbar {
 		position: relative;
 		z-index: 12;
-		display: flex;
+		display: grid;
+		grid-template-columns: max-content minmax(0, 1fr) max-content;
+		grid-template-areas: 'modes people tools';
 		align-items: center;
-		gap: 12px;
+		gap: 10px;
 		min-height: 48px;
 		padding: 7px 16px;
 		border-bottom: 1px solid var(--line);
 		background: var(--paper);
 		flex: none;
 	}
-	.mode-short {
-		display: none;
-	}
+	.modes { grid-area: modes; }
+	.tool-group { grid-area: tools; justify-self: end; }
+	.perspective { grid-area: people; }
+
 	.perspective,
 	.tool-group {
 		display: flex;
@@ -1731,10 +2166,13 @@
 		white-space: nowrap;
 	}
 	.persp-btn {
-		max-width: 250px;
-		min-width: 120px;
+		width: 100%;
+		min-width: 0;
+		justify-content: flex-start;
 		font-weight: 500;
 	}
+	.perspective .pop-anchor { flex: 1; max-width: 300px; }
+	.persp-btn :global(svg:last-child) { margin-left: auto; }
 	.persp-btn :global(svg:first-child) {
 		color: var(--accent);
 	}
@@ -1767,7 +2205,8 @@
 		border-color: var(--ink-3);
 	}
 	.stats {
-		display: flex;
+		grid-area: stats;
+		display: none;
 		align-items: center;
 		gap: 12px;
 		margin-left: auto;
@@ -1817,6 +2256,7 @@
 		stroke-width: 1;
 		vector-effect: non-scaling-stroke;
 	}
+	.edge[data-e='unrated'] { stroke-dasharray: 4 4; stroke: var(--ink-3); }
 	.edge[data-e='verified'],
 	.edge[data-e='documented'] {
 		stroke: color-mix(in oklch, var(--ink) 42%, transparent);
@@ -1839,6 +2279,111 @@
 		stroke-width: 1.5;
 	}
 
+	.context-line {
+		stroke: color-mix(in oklch, var(--ink) 17%, transparent);
+		stroke-dasharray: 2 4;
+	}
+	.context-card {
+		position: absolute;
+		display: flex;
+		align-items: center;
+		text-align: left;
+		padding: 0 12px;
+		font-size: clamp(12px, calc(12px / var(--k)), 20px);
+		background: color-mix(in oklch, var(--ink) 2%, var(--paper));
+		border: calc(1px / var(--k)) dashed color-mix(in oklch, var(--ink) 22%, var(--paper));
+		border-radius: 5px;
+		color: color-mix(in oklch, var(--ink) 50%, var(--paper));
+		cursor: pointer;
+	}
+	.context-card:is(:hover, :focus-visible) {
+		background: var(--surface);
+		border-color: var(--accent);
+		color: var(--ink);
+	}
+	.world[data-zoom='galaxy'] .context-card {
+		border: 0;
+		background: color-mix(in oklch, var(--ink) 18%, var(--paper));
+		padding: 0;
+	}
+	.world[data-zoom='galaxy'] .context-card span { display: none; }
+	.no-children {
+		position: absolute;
+		top: 38px;
+		left: 50%;
+		translate: -50%;
+		padding: 7px 12px;
+		font-size: 12px;
+		white-space: nowrap;
+		color: var(--ink-2);
+	}
+	.scope-bar {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		padding: 6px 16px;
+		background: var(--surface);
+		border-bottom: 1px solid var(--line);
+		font-size: 12px;
+		color: var(--ink-2);
+	}
+	.scope-action, .scope-total { margin-left: auto; white-space: nowrap; }
+	.scope-action { height: 32px; }
+	.reading-key { padding-left: 12px; border-left: 1px solid var(--line); }
+	@container (max-width: 1040px) { .reading-key { display: none; } }
+	.scope-hint { color: var(--ink-2); }
+	.scope-total { display: none; }
+	.branch-chip {
+		position: absolute;
+		z-index: 3;
+		display: grid;
+		place-items: center;
+		translate: -50% -50%;
+		width: clamp(36px, calc(36px / var(--k)), 56px);
+		height: clamp(24px, calc(25px / var(--k)), 40px);
+		font-size: clamp(11px, calc(11.5px / var(--k)), 17px);
+		font-weight: 600;
+		border-radius: 999px;
+		background: var(--surface);
+		color: var(--accent);
+		border: calc(1px / var(--k)) solid var(--accent-quiet);
+		cursor: pointer;
+	}
+	.branch-chip[aria-expanded='true'], .branch-chip:is(:hover,:focus-visible) {
+		background: var(--accent);
+		color: var(--on-accent);
+		border-color: var(--accent);
+	}
+	@container (max-width: 800px) {
+		.scope-hint { display: none; }
+		.scope-total { display: inline; }
+	}
+	@container (max-width: 570px) {
+		.scope-bar { gap: 5px; padding: 0 8px 7px; background: var(--paper); }
+		.toolbar:has(+ .scope-bar) { border-bottom: 0; }
+		.scope-label, .scope-action :global(svg) { display: none; }
+		.visibility { flex: 1; }
+		.visibility > button { height: 32px; flex: 1; font-size: 12px; padding: 0 4px; }
+		.scope-action, .scope-total { font-size: 12px; padding-inline: 6px; }
+		.scope-action { height: 36px; }
+	}
+	@container (max-width: 360px) {
+		.visibility > button, .scope-action, .scope-total { font-size: 11px; padding-inline: 3px; }
+	}
+	.world[data-zoom='overview'] .node {
+		justify-content: center;
+		padding: 0 calc(5px / var(--k));
+		border: calc(1px / var(--k)) solid var(--line-strong);
+		border-radius: calc(3px / var(--k));
+		font-weight: 500;
+		font-size: min(34px, calc(12px / var(--k)));
+		line-height: 1.05;
+	}
+	.world[data-zoom='overview'] .node.mine {
+		background: var(--accent);
+		color: var(--on-accent);
+	}
 	/* --- Node cards --- */
 	.node {
 		position: absolute;
@@ -1856,34 +2401,11 @@
 			background-color 120ms ease-out,
 			border-color 120ms ease-out;
 	}
-	/* Confidence → the weight and continuity of the card's own outline. */
-	.node[data-bars='5'] {
-		border-color: var(--ink);
-	}
-	.node[data-bars='4'] {
-		border-color: color-mix(in oklch, var(--ink) 52%, transparent);
-	}
-	.node[data-bars='2'],
-	.node[data-grade='likely'] {
-		border-style: dashed;
-	}
-	.node[data-bars='1'],
-	.node[data-grade='candidate'] {
-		border-style: dotted;
-		border-color: var(--ink-3);
-		background: var(--paper);
-	}
-	.node[data-grade='disputed'] {
-		border-style: dashed;
-		background-image: repeating-linear-gradient(
-			-45deg,
-			var(--hover) 0 1px,
-			transparent 1px 6px
-		);
+	/* Evidence belongs to the meter, never the focus/branch distinction. */
+	.node:not(.root), .rung-card:not(.root) {
+		border-color: color-mix(in oklch, var(--ink) 48%, var(--surface));
 	}
 	.node.protected {
-		border-style: dotted;
-		background: var(--sunken);
 		color: var(--ink-3);
 	}
 	/* Significance → the blue. */
@@ -1981,6 +2503,10 @@
 		background: transparent;
 		box-shadow: inset 0 0 0 1px currentColor;
 	}
+	.link-grade { font-weight: 500; white-space: nowrap; }
+	.completion { font-weight: 600; }
+	.world[data-zoom='compact'] .link-grade { display: none; }
+	.world[data-zoom='compact'] .completion { font-size: min(16px, calc(10px / var(--k))); }
 	.n-grade {
 		flex: 1;
 		min-width: 0;
@@ -2148,27 +2674,11 @@
 		padding: 0;
 		border: 0;
 		border-radius: calc(1.5px / var(--k));
-		background: var(--conf-3);
+		background: color-mix(in oklch, var(--ink) 72%, var(--paper));
 		background-image: none;
 	}
 	.world[data-zoom='galaxy'] .node > :not(.n-landmark) {
 		display: none;
-	}
-	.world[data-zoom='galaxy'] .node[data-bars='5'] {
-		background: var(--conf-5);
-	}
-	.world[data-zoom='galaxy'] .node[data-bars='4'] {
-		background: var(--conf-4);
-	}
-	.world[data-zoom='galaxy'] .node[data-bars='3'] {
-		background: var(--conf-3);
-	}
-	.world[data-zoom='galaxy'] .node[data-bars='2'] {
-		background: var(--conf-2);
-	}
-	.world[data-zoom='galaxy'] .node[data-bars='1'] {
-		background: var(--conf-1);
-		box-shadow: inset 0 0 0 calc(1px / var(--k)) var(--line-strong);
 	}
 	.world[data-zoom='galaxy'] .node[data-tier='2'] {
 		box-shadow: inset 0 0 0 calc(1.5px / var(--k)) var(--accent);
@@ -2216,8 +2726,47 @@
 		stroke-dasharray: 2 4;
 		vector-effect: non-scaling-stroke;
 	}
+	.fan-key {
+		position: absolute;
+		inset: 12px 0 auto var(--rail);
+		display: flex;
+		justify-content: center;
+		gap: clamp(14px, 4cqw, 36px);
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--ink-2);
+		pointer-events: none;
+	}
+	.fan-key span {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		background: var(--paper);
+		padding: 3px 5px;
+		border-radius: 4px;
+	}
+	.fan-key i {
+		width: 9px;
+		height: 12px;
+		border-radius: 2px;
+		background: var(--line-color);
+		margin-right: 20px;
+		box-shadow: 10px 0 color-mix(in oklab, var(--line-color) 72%, var(--paper)),
+			20px 0 color-mix(in oklab, var(--line-color) 44%, var(--paper));
+	}
+	[data-line='left'] { --line-color: #68af97; }
+	[data-line='right'] { --line-color: #e69a72; }
+	:global([data-theme='dark']) .fan-key i {
+		background: color-mix(in oklab, var(--line-color) 48%, var(--paper));
+		box-shadow: 10px 0 color-mix(in oklab, var(--line-color) 74%, var(--paper)),
+			20px 0 var(--line-color);
+	}
+	.slice[data-branch='3'] { --line-color: #63b4ac; }
+	.slice[data-branch='2'] { --line-color: #92b977; }
+	.slice[data-branch='1'] { --line-color: #edb658; }
+	.slice[data-branch='0'] { --line-color: #eb947f; }
 	.slice {
-		fill: var(--conf-3);
+		fill: color-mix(in oklab, var(--line-color), white var(--fade));
 		stroke: var(--paper);
 		stroke-width: 1;
 		vector-effect: non-scaling-stroke;
@@ -2226,21 +2775,10 @@
 		outline: none;
 		transition: fill 120ms ease-out;
 	}
-	.slice[data-bars='5'] {
-		fill: var(--conf-5);
+	:global([data-theme='dark']) .slice[data-line] {
+		fill: color-mix(in oklab, var(--line-color) calc(36% + var(--fade) * 0.21), #0b161d);
 	}
-	.slice[data-bars='4'] {
-		fill: var(--conf-4);
-	}
-	.slice[data-bars='2'] {
-		fill: var(--conf-2);
-	}
-	.slice[data-bars='1'] {
-		fill: var(--conf-1);
-	}
-	.slice[data-tier='1'] {
-		fill: var(--accent);
-	}
+	.marquee-arc[data-tier='1'] { stroke-width: 4; }
 	.slice.root {
 		fill: var(--surface);
 		stroke: var(--ink);
@@ -2275,13 +2813,10 @@
 		fill: var(--ink);
 		pointer-events: none;
 	}
-	.fan-label.dark {
-		fill: var(--paper);
-	}
 	.fan-label.marquee {
 		font-family: var(--font-serif);
 		font-size: 12.5px;
-		fill: var(--on-accent);
+		font-weight: 650;
 	}
 	.fan-root {
 		font-family: var(--font-serif);
@@ -2594,13 +3129,6 @@
 			background-color 120ms ease-out,
 			border-color 120ms ease-out;
 	}
-	.rung-card[data-bars='5'] {
-		border-color: var(--ink);
-	}
-	.rung-card[data-bars='2'],
-	.rung-card[data-bars='1'] {
-		border-style: dashed;
-	}
 	.rung-card[data-tier='1'] {
 		box-shadow: inset 3px 0 0 var(--accent);
 	}
@@ -2845,23 +3373,11 @@
 		gap: 2px;
 	}
 	.legend-ramp i {
-		width: 14px;
-		height: 9px;
-		background: var(--conf-3);
+		width: 3px;
+		height: 10px;
+		background: var(--ink);
 	}
-	.legend-ramp i[data-bars='1'] {
-		background: var(--conf-1);
-		box-shadow: inset 0 0 0 1px var(--line-strong);
-	}
-	.legend-ramp i[data-bars='2'] {
-		background: var(--conf-2);
-	}
-	.legend-ramp i[data-bars='4'] {
-		background: var(--conf-4);
-	}
-	.legend-ramp i[data-bars='5'] {
-		background: var(--conf-5);
-	}
+	.legend-ramp i:nth-last-child(-n+2) { opacity: 0.25; }
 	.legend-note {
 		font-size: 11px;
 		color: var(--ink-3);
@@ -2913,10 +3429,8 @@
 			color: var(--accent);
 		}
 		.slice:hover {
-			fill: color-mix(in oklch, var(--accent) 34%, var(--conf-3));
-		}
-		.slice[data-tier='1']:hover {
-			fill: color-mix(in oklch, var(--accent) 84%, var(--ink));
+			stroke: var(--ink);
+			stroke-width: 2;
 		}
 		.rung-card:hover {
 			background: color-mix(in oklch, var(--surface) 92%, var(--ink));
@@ -2928,86 +3442,55 @@
 		}
 	}
 
-	@container (max-width: 1320px) {
-		.mode-full {
-			display: none;
-		}
-		.mode-short {
-			display: inline;
-		}
-		.persp-label {
-			display: none;
-		}
-	}
-	@container (max-width: 1120px) {
-		.stats span:not(.tag):not(:first-child) {
-			display: none;
-		}
-		.persp-btn {
-			max-width: 190px;
-		}
-	}
-	@container (max-width: 1000px) {
-		.stats {
-			display: none;
-		}
-		.modes :global(svg) {
-			display: none;
-		}
-		.depth-select {
-			max-width: 176px;
-		}
-	}
-
-	@media (max-width: 899px) {
+	@container (min-width: 1680px) {
 		.toolbar {
-			flex-wrap: wrap;
-			gap: 8px;
+			grid-template-columns: max-content minmax(0, 1fr) max-content max-content;
+			grid-template-areas: 'modes people tools stats';
+		}
+		.stats { display: flex; }
+		.stats span:not(.tag):not(:first-child) { display: none; }
+	}
+	@container (max-width: 1390px) {
+		.modes :global(svg), .persp-label { display: none; }
+	}
+	@container (max-width: 1230px) {
+		.toolbar {
+			grid-template-columns: minmax(0, 1fr) max-content;
+			grid-template-areas: 'modes tools' 'people stats';
+			gap: 7px;
 			padding: 8px 12px;
 		}
-		.modes {
-			width: 100%;
-			overflow-x: auto;
-			scrollbar-width: none;
-		}
-		.modes > button {
-			flex: 1;
-			padding: 0 8px;
-			font-size: 12px;
-		}
-		.modes :global(svg) {
-			display: none;
-		}
-		.perspective {
-			flex: 1;
-			padding-left: 0;
-			border-left: 0;
-		}
-		.pop-anchor {
-			flex: 1;
-		}
-		.persp-btn {
-			width: 100%;
-			max-width: none;
-			justify-content: flex-start;
-		}
-		.persp-btn :global(svg:last-child) {
-			margin-left: auto;
-		}
-		.depth,
-		.stats {
-			display: none;
-		}
-		.notables-toggle {
-			padding: 0 10px;
-		}
-		.pop {
-			position: fixed;
-			top: calc(var(--header-h) + 110px);
-			left: 12px;
-			right: 12px;
-			width: auto;
-		}
+		.modes { justify-self: start; }
+		.perspective { padding-left: 0; border-left: 0; }
+		.persp-label { display: inline; }
+		.stats { display: flex; }
+		.stats span:not(.tag):not(:first-child) { display: none; }
+	}
+	@container (max-width: 930px) {
+		.toolbar { grid-template-areas: 'modes modes' 'people tools'; }
+		.stats, .depth { display: none; }
+		.modes { width: 100%; }
+		.modes > button { flex: 1; padding: 0 6px; font-size: 12px; }
+		.perspective .pop-anchor { max-width: none; }
+	}
+	@container (max-width: 570px) {
+		.persp-label, .notables-text { display: none; }
+		.notables-toggle { width: 32px; padding: 0; }
+		.choose-me { padding-inline: 8px; font-size: 12px; }
+		.persp-btn :global(svg:first-child), .choose-me :global(svg) { display: none; }
+		.toolbar { padding: 7px 8px; gap: 5px; }
+		.modes { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); }
+		.modes > button { grid-column: span 2; height: 32px; padding: 0 2px; font-size: 12px; }
+		.modes > button:nth-child(n+4) { grid-column: span 3; }
+		.perspective, .tool-group { gap: 4px; }
+		.perspective .pop-anchor { position: static; }
+		.perspective .pop { top: 100%; left: 8px; right: 8px; width: auto; max-width: none; }
+	}
+	@container (max-width: 360px) {
+		.choose-me { padding-inline: 5px; }
+		.modes > button { padding-inline: 2px; font-size: 11px; }
+	}
+	@media (max-width: 899px) {
 		.legend {
 			display: none;
 		}
@@ -3015,7 +3498,7 @@
 			right: 10px;
 			bottom: 10px;
 		}
-		.zoom {
+		.tree-view:not(:has(.scope-bar, .fan-key)) .zoom {
 			flex-direction: column;
 		}
 		.zoom .icon-btn {

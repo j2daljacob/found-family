@@ -5,7 +5,7 @@
 	import { ui } from '$lib/ui/ui.svelte';
 	import { fadeIn, fadeOut, sheetIn, sheetOut } from '$lib/ui/motion';
 
-	const PRIMARY = VIEWS.filter((v) => ['overview', 'tree', 'map', 'stories'].includes(v.id));
+	const PRIMARY = VIEWS.filter((v) => ['overview', 'tree', 'stories', 'mysteries'].includes(v.id));
 	const SECONDARY = VIEWS.filter((v) => !PRIMARY.includes(v));
 
 	const moreActive = $derived(SECONDARY.some((v) => v.id === archiveStore.activeView));
@@ -58,7 +58,8 @@
 			{/each}
 		</ul>
 		<p class="kicker head">Your own data</p>
-		<button
+		{#if !archiveStore.intakeStatus.authRequired}
+<button
 			type="button"
 			class="row"
 			onclick={() => {
@@ -70,6 +71,7 @@
 			<span>Open local tree</span>
 			<span class="row-note">.json · .ged · .gdz</span>
 		</button>
+{/if}
 	</div>
 {/if}
 

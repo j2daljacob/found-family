@@ -1,8 +1,9 @@
 <script lang="ts">
+	import PersonName from '$lib/components/PersonName.svelte';
 	import Icon from './Icon.svelte';
 	import { archiveStore } from '$lib/stores/archive.svelte';
 	import { ui } from '$lib/ui/ui.svelte';
-	import { MEDIA_LABEL, cleanName, isPdf, prettyCaption, sourceHeading } from '$lib/ui/format';
+	import { MEDIA_LABEL, isPdf, prettyCaption, sourceHeading } from '$lib/ui/format';
 	import { personById } from '$lib/ui/research';
 	import { fadeIn, fadeOut } from '$lib/ui/motion';
 
@@ -260,7 +261,7 @@
 				<span class="kicker">Names</span>
 				{#each mentioned.slice(0, 6) as person (person.id)}
 					<button type="button" class="cap-person" onclick={() => openPerson(person.id)}>
-						{cleanName(person.displayName)}
+						<PersonName {person} />
 					</button>
 				{/each}
 				{#if mentioned.length > 6}<span class="num cap-more">+{mentioned.length - 6}</span>{/if}

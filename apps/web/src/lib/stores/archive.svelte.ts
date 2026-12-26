@@ -1,3 +1,4 @@
+import { familyNames } from '$lib/ui/family-names';
 import {
 	createDemoBundle,
 	validatePublishedBundle,
@@ -71,6 +72,7 @@ export type AppTheme = 'light' | 'dark';
 export type ModalState =
 	| null
 	| 'drop-file'
+	| 'branch-starter'
 	| 'submit-document'
 	| 'dispute'
 	| 'suggest-node'
@@ -158,6 +160,7 @@ export class ArchiveStore {
 	// derived views walk it millions of times. Deep proxies made significance
 	// ranking on a 450-person archive take seconds instead of milliseconds.
 	bundle = $state.raw<PublishedBundle | null>(null);
+	nicknameById = $state.raw(new Map<string, string>());
 	sourceKind = $state<ArchiveSourceKind>('demo');
 	sourceLabel = $state<string>('');
 	loading = $state<boolean>(false);
@@ -167,12 +170,57 @@ export class ArchiveStore {
 	// --- Navigation & perspective state ---
 	activeView = $state<ActiveView>('overview');
 	perspectiveRootId = $state<string>('');
+	// A viewer is a local navigation preference, never an authenticated identity.
+	viewerId = $state<string | null>(null);
+	viewerPrompted = $state(false);
+	readonly homeId = $derived(this.viewerId ?? this.bundle?.probandId ?? '');
+
+	private get viewerKey(): string {
+		return 'found:viewer:' + this.bundle?.archiveId + ':' + this.bundle?.probandId;
+	}
+
+	private rememberViewer(value: string | null): void {
+		if (this.sourceKind !== 'family') return;
+		try {
+			if (value === null) sessionStorage.removeItem(this.viewerKey);
+			else sessionStorage.setItem(this.viewerKey, value);
+		} catch { /* Storage blocked. Keep the preference in memory. */ }
+	}
+
+	skipViewer(): void {
+		this.viewerPrompted = true;
+		if (!this.viewerId) this.rememberViewer('');
+	}
+
+	clearViewer(): void {
+		this.rememberViewer(null);
+		this.viewerId = null;
+		this.viewerPrompted = false;
+	}
+
+	chooseViewer(id: string): void {
+		if (this.sourceKind !== 'family' || !this.bundle?.people.some(p => p.id === id && !p.isRedactedPlaceholder)) return;
+		this.viewerId = id;
+		this.viewerPrompted = true;
+		this.rememberViewer(id);
+		this.returnHome();
+	}
+
+	returnHome(): void {
+		this.selectedPersonId = null;
+		this.pathTargetPersonId = null;
+		this.treeMode = 'hourglass';
+		this.perspectiveRootId = this.homeId;
+		this.setView('tree');
+	}
+
 	treeMode = $state<TreePerspective>('hourglass');
 	treeOrientation = $state<TreeOrientation>('horizontal');
 	pathTargetPersonId = $state<string | null>(null);
 
 	// --- Active selections ---
 	selectedPersonId = $state<string | null>(null);
+	biographyOpen = $state(false);
 	selectedPlaceId = $state<string | null>(null);
 	selectedMysteryId = $state<string | null>(null);
 	selectedStoryId = $state<string | null>(null);
@@ -368,11 +416,14 @@ export class ArchiveStore {
 			this.activeView = viewParam;
 		}
 
+		const question = params.get('question');
+		if (question && this.activeView === 'mysteries') this.selectedMysteryId = question;
 		const personParam = params.get('person');
 		if (personParam) {
 			this.selectedPersonId = personParam;
 		}
 
+		this.biographyOpen = !!this.selectedPersonId && params.get('bio') === '1';
 		const rootParam = params.get('root');
 		if (rootParam) {
 			this.perspectiveRootId = rootParam;
@@ -398,6 +449,7 @@ export class ArchiveStore {
 			const nextParams = new URLSearchParams();
 			if (dataOverride) nextParams.set('data', dataOverride);
 			if (this.activeView !== 'overview') nextParams.set('view', this.activeView);
+			if (this.activeView === 'mysteries' && this.selectedMysteryId) nextParams.set('question', this.selectedMysteryId);
 
 			// Keep `/p/<id>` deep links coherent when switching people or closing the dossier.
 			const isPersonPath = /^\/p\/[^/]+$/.test(url.pathname);
@@ -412,16 +464,17 @@ export class ArchiveStore {
 				nextParams.set('person', this.selectedPersonId);
 			}
 
-			if (this.perspectiveRootId && this.bundle && this.perspectiveRootId !== this.bundle.probandId) {
+			if (this.perspectiveRootId && this.bundle && this.perspectiveRootId !== this.homeId) {
 				nextParams.set('root', this.perspectiveRootId);
 			}
 			if (this.activeView === 'tree' && this.treeMode !== 'hourglass') {
 				nextParams.set('mode', this.treeMode);
 			}
 
+			if (this.biographyOpen && this.selectedPersonId) nextParams.set('bio', '1');
 			const query = nextParams.toString();
 			const target = `${pathname}${query ? `?${query}` : ''}`;
-			window.history.replaceState(null, '', target);
+			window.history.replaceState(window.history.state, '', target);
 		} catch {
 			// Ignore history restrictions in sandboxed iframes
 		}
@@ -460,7 +513,9 @@ export class ArchiveStore {
 	): void {
 		// Trees imported without curated branches get one per grandparent line.
 		bundle = withAncestralLines(bundle);
-		this.bundle = bundle;
+		const names = sourceKind === 'family' ? familyNames(bundle) : null;
+		this.nicknameById = names?.nicknames ?? new Map<string, string>();
+		this.bundle = names?.bundle ?? bundle;
 		this.sourceKind = sourceKind;
 		this.sourceLabel = sourceLabel;
 		this.warnings = warnings;
@@ -469,19 +524,29 @@ export class ArchiveStore {
 		this.clearFilters();
 
 		const personIds = new Set(bundle.people.map((p) => p.id));
+		this.viewerId = null;
+		this.viewerPrompted = false;
+		if (sourceKind === 'family') {
+			try {
+				const saved = sessionStorage.getItem(this.viewerKey);
+				if (saved && bundle.people.some(p => p.id === saved && !p.isRedactedPlaceholder)) this.viewerId = saved;
+				this.viewerPrompted = saved === '' || this.viewerId !== null;
+			} catch { /* In-memory only. */ }
+		}
 		if (!this.perspectiveRootId || !personIds.has(this.perspectiveRootId)) {
-			this.perspectiveRootId = personIds.has(bundle.probandId)
-				? bundle.probandId
+			this.perspectiveRootId = personIds.has(this.homeId)
+				? this.homeId
 				: (bundle.people[0]?.id ?? '');
 		}
 		if (this.selectedPersonId && !personIds.has(this.selectedPersonId)) {
 			this.selectedPersonId = null;
 		}
+		if (this.selectedPersonProfile?.person.isRedactedPlaceholder || !this.selectedPersonId) this.biographyOpen = false;
 		if (this.pathTargetPersonId && !personIds.has(this.pathTargetPersonId)) {
 			this.pathTargetPersonId = null;
 		}
 		this.selectedPlaceId = null;
-		this.selectedMysteryId = null;
+		if (!bundle.mysteries.some((m) => m.id === this.selectedMysteryId)) this.selectedMysteryId = null;
 		this.selectedStoryId = null;
 	}
 
@@ -623,11 +688,13 @@ export class ArchiveStore {
 	// --- View, selection, filter & UI actions ---
 
 	setView(view: ActiveView): void {
+		this.biographyOpen = false;
 		this.activeView = view;
 		this.syncUrl();
 	}
 
-	selectPerson(personId: string | null): void {
+	selectPerson(personId: string | null, full = false): void {
+		this.biographyOpen = full && !!this.bundle?.people.some(p => p.id === personId && !p.isRedactedPlaceholder);
 		this.selectedPersonId = personId;
 		this.syncUrl();
 	}
@@ -648,6 +715,7 @@ export class ArchiveStore {
 	}
 
 	setPathTarget(personId: string | null): void {
+		this.biographyOpen = false;
 		this.pathTargetPersonId = personId;
 		if (personId) {
 			this.treeMode = 'path';

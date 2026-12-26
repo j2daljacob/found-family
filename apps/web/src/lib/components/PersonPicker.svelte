@@ -1,10 +1,11 @@
 <script lang="ts">
+	import PersonName from '$lib/components/PersonName.svelte';
 	import type { PublicPerson } from '@found/core/schema';
 	import Icon from './Icon.svelte';
 	import ConfidenceMeter from './ConfidenceMeter.svelte';
 	import TierMark from './TierMark.svelte';
 	import { archiveStore } from '$lib/stores/archive.svelte';
-	import { genLabel, lifespan, personDisplayName } from '$lib/ui/format';
+	import { genLabel, lifespan } from '$lib/ui/format';
 	import { confFor, tierFor } from '$lib/ui/research';
 
 	interface Props {
@@ -40,7 +41,9 @@
 		for (const person of people) {
 			if (person.id === excludeId) continue;
 			const name = person.displayName.toLowerCase();
-			const at = name.indexOf(q);
+			const at = [name, ...(person.nameVariants ?? [])]
+				.map(value => value.toLowerCase().indexOf(q))
+				.find(index => index >= 0) ?? -1;
 			if (at === -1) continue;
 			const tier = tierFor(person.id) ?? 5;
 			hits.push({ person, rank: (at === 0 ? 0 : 10) + tier + (person.generation ?? 20) / 100 });
@@ -59,6 +62,7 @@
 	});
 
 	function onKeydown(event: KeyboardEvent) {
+		if (event.isComposing) return;
 		if (event.key === 'ArrowDown') {
 			event.preventDefault();
 			active = Math.min(matches.length - 1, active + 1);
@@ -104,7 +108,7 @@
 					<span class="picker-mark">{#if tier}<TierMark {tier} size={10} />{/if}</span>
 					<span class="picker-body">
 						<span class={['picker-name truncate', (tier === 1 || tier === 2) && 'serif']}>
-							{personDisplayName(person)}
+							<PersonName {person} />
 						</span>
 						<span class="num picker-sub">{genLabel(person.generation)} · {lifespan(person)}</span>
 					</span>

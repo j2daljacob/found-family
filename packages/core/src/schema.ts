@@ -163,7 +163,12 @@ export type RelationshipKind =
   | "spouse"
   | "partner";
 
+export type ReviewBasis = "original_record" | "parish_transcription" | "secondary_compilation" |
+  "indirect_records" | "family_memory" | "provisional_reading";
+
 export interface Relationship {
+  /** Only attached to an explicitly reviewed pair in the authenticated owner edition. */
+  reviewBasis?: ReviewBasis;
   id: string;
   /** For parent relationships, fromId is the parent and toId is the child */
   fromId: string;

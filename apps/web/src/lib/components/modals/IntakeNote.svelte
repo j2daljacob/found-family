@@ -8,8 +8,7 @@
 	{#if intakeIsLive()}
 		<Icon name="shield" size={15} />
 		<span>
-			<strong>Family intake is live.</strong> What you send goes to a quarantined review queue. Nothing
-			is published until the archive keeper has checked it against the record.
+			<strong>Private review.</strong> Only the archive keeper can see what you send. Please say if you want us to keep it private.
 		</span>
 	{:else if archiveStore.sourceKind === 'local-file'}
 		<Icon name="lock" size={15} />

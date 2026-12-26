@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PersonName from '$lib/components/PersonName.svelte';
 	import type { MediaCategory, SourceTier } from '@found/core/schema';
 	import Icon from '../Icon.svelte';
 	import { computeEvidenceView } from '$lib/engine';
@@ -120,7 +121,7 @@
 			{/if}
 			{#if scopedPerson}
 				<button type="button" class="chip scope" aria-pressed="true" onclick={() => (ui.evidencePersonId = null)}>
-					Only {cleanName(scopedPerson.displayName)} <Icon name="close" size={11} />
+					Only <PersonName person={scopedPerson} /> <Icon name="close" size={11} />
 				</button>
 			{/if}
 			{#if archiveStore.searchQuery.trim()}
@@ -198,7 +199,7 @@
 								{const person = $derived(personById(personId))}
 								{#if person}
 									<button type="button" class="src-person truncate" onclick={() => ui.openPerson(person.id, { expand: true })}>
-										{cleanName(person.displayName)}
+										<PersonName {person} />
 									</button>
 								{/if}
 							{/each}

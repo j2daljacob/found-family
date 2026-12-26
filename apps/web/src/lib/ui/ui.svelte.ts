@@ -114,10 +114,10 @@ class UiState {
 		this.dossierExpanded = false;
 	}
 
-	pathToProband(personId: string): void {
+	pathFromHome(personId: string): void {
 		const bundle = archiveStore.bundle;
 		if (!bundle) return;
-		archiveStore.setPerspectiveRoot(bundle.probandId);
+		archiveStore.setPerspectiveRoot(archiveStore.homeId);
 		archiveStore.setPathTarget(personId);
 		this.dossierExpanded = false;
 	}

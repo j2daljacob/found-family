@@ -16,8 +16,7 @@
 	{#if outcome.mode === 'sent'}
 		<h3 class="display">Received. Thank you.</h3>
 		<p class="text">
-			Your {noun} is in the review queue. It will appear in the archive once it has been checked
-			against the existing record.
+			The archive keeper received your {noun} for review. It stays private until approved for sharing.
 		</p>
 		<p class="ref num">Reference {outcome.reference}</p>
 	{:else}
