@@ -13,7 +13,7 @@ import {
   type PublishedBundleData,
   type ReviewedText,
 } from "./schema";
-import { computeMigrationCorridors } from "./places";
+import { computeMigrationCorridors, computeRecordCorridors } from "./places";
 import { validatePublishedBundle } from "./validate";
 
 export { validatePublishedBundle };
@@ -429,7 +429,9 @@ export function projectToPublicBundle(
       precision: p.precision,
       uncertaintyRadiusKm: p.uncertaintyRadiusKm,
     }));
-  const corridors = computeMigrationCorridors(people, events, places, relationships);
+  const corridors = policy.mode === "family-passcode"
+    ? computeRecordCorridors(people, events, places)
+    : computeMigrationCorridors(people, events, places, relationships);
   const stats: BundleStats = {
     totalPeople: people.length,
     livingRedactedCount: hidden.size,

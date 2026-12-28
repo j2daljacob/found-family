@@ -11,6 +11,9 @@ export type TreePerspective = 'pedigree' | 'descendant' | 'hourglass' | 'fan' | 
 export type TreeOrientation = 'horizontal' | 'vertical';
 export type SemanticZoomTier = 'detail' | 'compact' | 'galaxy';
 
+// Shared by the fan wedges, Atlas markers and route strokes.
+export const fanColours = ['#eb947f', '#edb658', '#92b977', '#63b4ac'] as const;
+
 export interface FanGeometry {
 	innerRadius: number;
 	outerRadius: number;

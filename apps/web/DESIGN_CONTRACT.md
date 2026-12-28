@@ -115,6 +115,16 @@ Reads and syncs `?view=...&person=...&root=...&mode=...` plus `/p/<id>` (routed 
   - Methods: `setData(bundle, filters)`, `flyToPlace(place)`, `fitToCorridors()`, `resetView()`, `setTheme(theme)`, `setProjection(proj)`, `loadLocalPmtiles(file: File)`, `getRenderedDebugState()`, `destroy()`.
   - Ready-to-use wrapper component: `$lib/components/AtlasMapCanvas.svelte`.
 
+### Atlas lineage view
+
+- The family edition uses the Tree focus. `atlas-lines.ts` reads grandparent slots from the fan layout, traverses ancestors and retains every matching slot for a shared ancestor. The parent generation and focus stay neutral. The default scope includes the focus and their ancestors even when no grandparent slots exist. A person without recorded parents sees their own observations. Only an explicit Whole archive selection broadens the scope. The shared palette is `fanColours` in `tree-layout.ts`.
+- `scopeAtlas` creates a temporary selection from the projected bundle. `map-engine.ts` renders one gradient per matching slot, with the strongest colour at the destination and separate lanes for reverse journeys. It carries the combined slots into clustered markers. Geographic labels belong to places. Mark uncertainty on the records and their connections.
+- The family projection calls `computeRecordCorridors` on dated observations of the same person. The inspector can also read projected births and deaths stored only on a person. Use the later record year in playback. Great-circle distance describes endpoint separation. Inferring the path of a ship or a date of arrival requires separate evidence. Same-year records with incomplete dates can still have ambiguous order.
+- Family Atlas playback draws the visible links for each later record year together. A separate MapLibre source carries only the growing route segments and their tips. Pause preserves progress, manual filtering discards it, and reduced motion uses discrete year steps. The pace is illustrative.
+- `atlas-records.ts` indexes visible event pairs by approved corridor and traveller when the selection changes. Year filtering and the detail panel share that index. They cannot add an unpublished route or traveller. Other projection modes retain their existing corridor rules.
+- Keep real records and location supplements outside source control. Only projected event participants contribute to routes. Use fictional bundles for tests. Validate changes against missing parents, repeated ancestors, multiple travellers with different years, and candidate records.
+- Regenerate the offline map with `bun run --filter @found/web generate:world-map`. Keep coastlines split at the date line for both flat and globe projections.
+
 ### `worker-loader.ts` & `parse.worker.ts`
 - `loadBundleFromFile(file: File)` — parses `.json` (`published-bundle` or `private-archive`), `.ged`, and `.gdz` (unzipped via `fflate`) inside an isolated Web Worker with zero network requests. Automatically projects any private archive or GEDCOM strictly via `projectToPublicBundle(..., { mode: 'public-strict' })`, extracts `.gdz` media into managed `blob:` object URLs, and revokes old object URLs automatically.
 - OPFS helpers: `isOpfsSupported()`, `saveToOpfs(bundle, label)`, `loadFromOpfs()`, `clearOpfs()` (gracefully degrades in private browsing).

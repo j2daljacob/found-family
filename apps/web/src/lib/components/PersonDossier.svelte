@@ -2,7 +2,7 @@
 	import { pushState } from '$app/navigation';
 	import { tick } from 'svelte';
 	import { biographyFacts } from '$lib/ui/biography';
-	import { parentLink, reviewedGrade, basisLabel } from '$lib/engine/family-metrics';
+	import { parentLink, reviewedGrade, basisLabel, familyEdition } from '$lib/engine/family-metrics';
 	import PersonName from '$lib/components/PersonName.svelte';
 	import Icon from './Icon.svelte';
 	import ConfidenceMeter from './ConfidenceMeter.svelte';
@@ -283,6 +283,11 @@
 				<Icon name="target" size={15} />
 				View tree here
 			</button>
+			{#if archiveStore.bundle && familyEdition(archiveStore.bundle) && !person.isRedactedPlaceholder}
+				<button type="button" class="btn" onclick={() => ui.focusAtlasOn(person.id)}>
+					<Icon name="globe" size={15} /> Focus Atlas here
+				</button>
+			{/if}
 			{#if canChoose}
 				<button type="button" class="btn" onclick={() => archiveStore.chooseViewer(person.id)}>
 					<Icon name="home" size={15} /> This is me

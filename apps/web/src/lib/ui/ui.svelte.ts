@@ -34,6 +34,7 @@ class UiState {
 	searchOpen = $state(false);
 
 	/** Cross-view camera requests; the nonce makes repeat requests fire again. */
+	atlasFocus = $state<string | null>(null);
 	treeFocus = $state<{ personId: string; nonce: number } | null>(null);
 	corridorFocus = $state<{ corridorId: string; nonce: number } | null>(null);
 
@@ -120,6 +121,12 @@ class UiState {
 		archiveStore.setPerspectiveRoot(archiveStore.homeId);
 		archiveStore.setPathTarget(personId);
 		this.dossierExpanded = false;
+	}
+
+	focusAtlasOn(personId: string): void {
+		this.corridorFocus = null;
+		this.atlasFocus = personId;
+		archiveStore.setView('map');
 	}
 
 	flyCorridor(corridorId: string): void {

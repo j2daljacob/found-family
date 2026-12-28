@@ -234,6 +234,23 @@ export function lookupOfflinePlace(rawPlace: string): Partial<Place> | null {
 }
 
 type Person = PrivatePerson | PublicPerson;
+// Keep the record inspector and the route builder in the same order.
+export function orderPlaceRecords<T extends PrivateEvent>(events: T[]): T[] {
+  const iso = (e: T) => e.date?.raw?.match(/^\d{4}(?:-\d{2}){0,2}$/)?.[0] ?? "";
+  const year = (e: T) => e.date?.sortYear ?? e.date?.latestYear ?? e.date?.earliestYear ?? 0;
+  return [...events].sort((a, b) => year(a) - year(b) || iso(a).localeCompare(iso(b)));
+}
+
+// Personal routes only. A parent's and child's first recorded places do not
+// establish travel by either person. Sort ISO dates within the same year.
+export function computeRecordCorridors(
+  people: Person[],
+  events: PrivateEvent[],
+  places: Place[],
+): MigrationCorridor[] {
+  return computeMigrationCorridors(people, orderPlaceRecords(events), places, []);
+}
+
 export function computeMigrationCorridors(
   people: Person[],
   events: PrivateEvent[],

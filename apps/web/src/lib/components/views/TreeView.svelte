@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fanColours } from '$lib/engine/tree-layout';
 	import { familyEdition, parentLink, reviewedGrade } from '$lib/engine/family-metrics';
 	import PersonName from '$lib/components/PersonName.svelte';
 	import { onMount, onDestroy, untrack } from 'svelte';
@@ -1616,6 +1617,7 @@
 							aria-label={v.name + line + ', ' + v.gen + ', ' + (v.node.person.isRedactedPlaceholder ? 'details withheld' : v.conf.tierLabel)}
 							data-line={v.node.fan?.line}
 							data-branch={v.node.fan?.branch}
+							style:--line-color={v.node.fan?.branch == null ? undefined : fanColours[v.node.fan.branch]}
 							data-generation={v.node.generation}
 							style:--fade={Math.max(0, v.node.generation - 1) * 12 + '%'}
 							class={[
@@ -2761,10 +2763,6 @@
 		box-shadow: 10px 0 color-mix(in oklab, var(--line-color) 74%, var(--paper)),
 			20px 0 var(--line-color);
 	}
-	.slice[data-branch='3'] { --line-color: #63b4ac; }
-	.slice[data-branch='2'] { --line-color: #92b977; }
-	.slice[data-branch='1'] { --line-color: #edb658; }
-	.slice[data-branch='0'] { --line-color: #eb947f; }
 	.slice {
 		fill: color-mix(in oklab, var(--line-color), white var(--fade));
 		stroke: var(--paper);

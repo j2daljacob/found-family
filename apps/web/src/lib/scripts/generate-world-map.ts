@@ -21,6 +21,44 @@ function roundCoordsDeep(value: unknown): unknown {
 	return value;
 }
 
+// The 110m atlas joins some coastlines across ±180°. GeoJSON renderers
+// connect those vertices through longitude zero, drawing global bands.
+// The source already has seam vertices. Close each side at its own meridian.
+function splitAtDateLine(polygon: GeoJSON.Position[][]): GeoJSON.Position[][][] {
+	const ring = polygon[0]!;
+	const wraps = ring.some(([lng], i) => i > 0 && Math.abs(lng! - ring[i - 1]![0]!) > 180);
+	if (!wraps) return [polygon];
+	const onSeam = (p: GeoJSON.Position) => Math.abs(p[0]!) === 180;
+	const open = ring.slice(0, -1);
+	// Some islands repeat a closing vertex once on each side of the seam.
+	if (onSeam(open[0]!) && onSeam(open.at(-1)!) && open[0]![1] === open.at(-1)![1] &&
+		open.filter(onSeam).length > 2) open.pop();
+	if (polygon.length !== 1 || open.filter(onSeam).length !== 2) {
+		throw new Error('Review changed world-atlas date line geometry');
+	}
+	const start = open.findIndex(onSeam);
+	const points = [...open.slice(start), ...open.slice(0, start)];
+	const end = points.findIndex((p, i) => i > 0 && onSeam(p));
+	const parts = [points.slice(0, end + 1), [...points.slice(end), points[0]!]];
+	return parts.filter(part => part.length > 2).map(part => {
+		const first = [Math.sign(part[1]![0]!) * 180, part[0]![1]!];
+		const last = [Math.sign(part.at(-2)![0]!) * 180, part.at(-1)![1]!];
+		// A ring surrounding a pole closes at the edge of the projection.
+		const pole = first[1]! < 0 ? -90 : 90;
+		const cap = first[0] === last[0] ? [] : [[last[0]!, pole], [0, pole], [first[0]!, pole]];
+		return [[first, ...part.slice(1, -1), last, ...cap, first]];
+	});
+}
+
+function landGeometry(g: GeoJSON.Geometry) {
+	if (g.type !== 'Polygon' && g.type !== 'MultiPolygon') throw new Error('Expected country polygons');
+	const coords = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
+	const polygons = (roundCoordsDeep(coords) as GeoJSON.Position[][][]).flatMap(splitAtDateLine);
+	return g.type === 'Polygon' && polygons.length === 1
+		? { type: 'Polygon', coordinates: polygons[0] }
+		: { type: 'MultiPolygon', coordinates: polygons };
+}
+
 async function main() {
 	const atlasUrl = import.meta.resolve('world-atlas/countries-110m.json');
 	const atlasPath = fileURLToPath(atlasUrl);
@@ -45,11 +83,7 @@ async function main() {
 		properties: {
 			name: typeof f.properties?.name === 'string' ? f.properties.name : ''
 		},
-		geometry: {
-			...f.geometry,
-			coordinates:
-				'coordinates' in f.geometry ? roundCoordsDeep(f.geometry.coordinates) : undefined
-		}
+		geometry: landGeometry(f.geometry)
 	}));
 
 	const output = {

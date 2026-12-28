@@ -11,8 +11,14 @@
 		MIN_COARSE_NODE_RADIUS,
 		MIN_PRECISE_NODE_RADIUS,
 		SELECTION_COLLAR_GAP,
-		bubbleZoomScale
+		bubbleZoomScale,
+		computeRankedCorridors
 	} from '$lib/engine';
+	import { atlasLines, lineMask, linePaint, scopeAtlas } from '$lib/engine/atlas-lines';
+	import { fanColours } from '$lib/engine/tree-layout';
+	import { journeyTrace, type JourneyTrace } from '$lib/engine/atlas-playback';
+	import { indexRouteRecords } from '$lib/engine/atlas-records';
+	import { familyEdition } from '$lib/engine/family-metrics';
 	import { archiveStore } from '$lib/stores/archive.svelte';
 	import { ui } from '$lib/ui/ui.svelte';
 	import {
@@ -31,9 +37,74 @@
 	import { personById } from '$lib/ui/research';
 	import { fadeIn, fadeOut, popIn, popOut, sheetIn, sheetOut } from '$lib/ui/motion';
 
-	const bundle = $derived(archiveStore.bundle!);
+	const archive = $derived(archiveStore.bundle!);
+	const focus = $derived(archiveStore.perspectiveRootId || archive.probandId);
+	const family = $derived(familyEdition(archive));
+	const lines = $derived(atlasLines(archive, focus));
+	let slot = $state<number | null>(null);
+	let everyone = $state(false);
+	const ancestry = $derived(family && !everyone);
+	const masks = $derived(ancestry ? lines.masks : undefined);
+	const choices = $derived.by(() => {
+		// A person without recorded parents can still have a journey of their own.
+		return archive.people.filter(p => !p.isRedactedPlaceholder || p.id === focus || p.id === archive.probandId)
+			.sort((a,b) => a.displayName.localeCompare(b.displayName));
+	});
+	const legend = $derived([...lines.roots].sort(([a],[b]) => b - a).map(([key,id]) => {
+		const person = archive.people.find(p => p.id === id);
+		return { key, name: person && !person.isRedactedPlaceholder ? cleanName(person.displayName).replace(/\s+\*$/, " *") : 'Line ' + (4 - key) };
+	}));
+	const scoped = $derived(family ? scopeAtlas(archive, masks, slot, archiveStore.epistemicFilter,
+		ancestry ? null : archiveStore.branchFilter) : archive);
+	const records = $derived(family && scoped.corridors.length ? indexRouteRecords(scoped) : null);
+	const bundle = $derived(records ? records.filterYears(archiveStore.yearRange) : scoped);
+	const corridors = $derived(family ? computeRankedCorridors(bundle, {yearRange: archiveStore.yearRange})
+		: archiveStore.corridors);
+	function chooseLine(next: number | null, full = false) {
+		stopPlay();
+		archiveStore.setBranchFilter(null);
+		selectPlace(null);
+		everyone = full;
+		slot = next;
+		if (ui.isMobile) panelOpen = false;
+	}
+	function focusOn(id: string) {
+		ui.closePerson();
+		archiveStore.setPerspectiveRoot(id);
+		chooseLine(null);
+	}
+	$effect(() => {
+		const id = ui.atlasFocus;
+		if (!id || !family) return;
+		ui.atlasFocus = null;
+		untrack(() => focusOn(id));
+	});
+	function colour(ids: string[]) {
+		const mask = lineMask(ids, masks, slot);
+		return mask ? linePaint(mask) : 'var(--accent)';
+	}
+	function fitLines(map: maplibregl.Map, duration = 0) {
+		const bounds = new maplibregl.LngLatBounds();
+		for (const p of bundle.places) if (p.lng != null && p.lat != null) bounds.extend([p.lng,p.lat]);
+		if (bounds.isEmpty()) return;
+		const padding = ui.isMobile ? {left:45,right:45,top:90,bottom:259} :
+			{left:panelOpen ? 416 : 80,right:94,top:120,bottom:155};
+		map.fitBounds(bounds, {padding, duration, maxZoom:10});
+	}
+	$effect(() => {
+		const map = handle?.map;
+		if (!map || !ancestry) return;
+		// Keep a manual camera position while the time slider is playing.
+		void focus;
+		void slot;
+		const fit = () => untrack(() => { if (!place && !activeCorridorId) fitLines(map); });
+		if (map.loaded()) fit();
+		else map.once('idle',fit);
+		return () => { map.off('idle',fit); };
+	});
 	const sig = $derived(archiveStore.significanceHierarchy);
-	const place = $derived(archiveStore.selectedPlace);
+	const placesById = $derived(new Map(bundle.places.map((p) => [p.id, p])));
+	const place = $derived(archiveStore.selectedPlaceId ? placesById.get(archiveStore.selectedPlaceId) : undefined);
 
 	let handle: AtlasMapHandle | null = $state(null);
 	let panelOpen = $state(!ui.isMobile);
@@ -44,11 +115,10 @@
 	let hoverPos = $state<{ x: number; y: number } | null>(null);
 	let cityLabelsHost: HTMLDivElement | null = $state(null);
 
-	const placesById = $derived(new Map(bundle.places.map((p) => [p.id, p])));
 	const mappedPlaces = $derived(bundle.places.filter((p) => typeof p.lat === 'number').length);
 	const placePersonCounts = $derived.by(() => {
 		const yearRange = archiveStore.yearRange;
-		const branchFilter = archiveStore.branchFilter?.trim().toLowerCase() || null;
+		const branchFilter = ancestry ? null : archiveStore.branchFilter?.trim().toLowerCase() || null;
 		const epistemicFilter = archiveStore.epistemicFilter;
 		const matchingIds = new Set<string>();
 		for (const person of bundle.people) {
@@ -99,10 +169,10 @@
 
 	// --- Corridors ---
 
-	const journeys = $derived(rankJourneys(archiveStore.corridors));
-	const journeyList = $derived(journeys.slice(0, 16));
+	const journeys = $derived(rankJourneys(corridors, ancestry ? 0 : 80));
+	const journeyList = $derived(ancestry ? journeys : journeys.slice(0, 16));
 	const activeCorridor = $derived(
-		activeCorridorId ? (archiveStore.corridors.find((c) => c.id === activeCorridorId) ?? null) : null
+		activeCorridorId ? (corridors.find((c) => c.id === activeCorridorId) ?? null) : null
 	);
 
 	function sidePadding() {
@@ -126,7 +196,7 @@
 		const request = ui.corridorFocus;
 		if (!request || !handle) return;
 		untrack(() => {
-			const corridor = archiveStore.corridors.find((c) => c.id === request.corridorId);
+			const corridor = corridors.find((c) => c.id === request.corridorId);
 			if (corridor) void flyCorridor(corridor);
 		});
 	});
@@ -154,7 +224,8 @@
 		}
 		for (const event of bundle.events) {
 			if (event.placeId !== place.id) continue;
-			for (const personId of event.personIds) add(personId, 'recorded');
+			const uncertain = family && (event.epistemic === 'candidate' || event.epistemic === 'disputed');
+			for (const personId of event.personIds) add(personId, uncertain ? 'possible match' : 'recorded');
 		}
 		const rows: Array<{ person: PublicPerson; note: string; tier: number; year: number }> = [];
 		for (const [personId, set] of roles) {
@@ -173,7 +244,7 @@
 
 	const placeCorridors = $derived(
 		place
-			? archiveStore.corridors
+			? corridors
 					.filter((c) => c.fromPlaceId === place.id || c.toPlaceId === place.id)
 					.sort((a, b) => b.distanceKm - a.distanceKm)
 					.slice(0, 5)
@@ -242,7 +313,7 @@
 
 	// --- Playback: let the archive's years run so the migrations appear in order ---
 
-	/** A century takes a little over three seconds. */
+	/** Base pace between observations. */
 	const YEARS_PER_SECOND = 30;
 	/** Reduced motion: the same pace, taken in clean quarter-century steps. */
 	const DISCRETE_STEP = 25;
@@ -252,8 +323,22 @@
 	let playFrame = 0;
 	let playTimer: ReturnType<typeof setInterval> | undefined;
 
-	function stopPlay() {
-		if (!playing) return;
+	let trace = $state.raw<JourneyTrace | null>(null);
+	// The map keeps earlier links, including earlier trips along the same route.
+	// Add this year's complete lines only after their moving tips arrive.
+	const mappedBundle = $derived(trace && records ? records.filterYears([range[0], range[1] - 1]) : bundle);
+	const traceCaption = $derived.by(() => {
+		if (!trace) return '';
+		const labels = trace.routes.slice(0, 2).map(route => {
+			const uncertain = records?.tentative(route.id, [range[1], range[1]]);
+			return shortPlace(route.fromLabel, 1) + ' → ' + shortPlace(route.toLabel, 1) + (uncertain ? ' (tentative)' : '');
+		});
+		if (trace.routes.length > 2) labels.push('+' + (trace.routes.length - 2));
+		return labels.join(' · ');
+	});
+	let resumePlay = $state<(() => void) | undefined>();
+
+	function pausePlay() {
 		playing = false;
 		if (playFrame) cancelAnimationFrame(playFrame);
 		playFrame = 0;
@@ -261,20 +346,23 @@
 		playTimer = undefined;
 	}
 
-	/** Pausing by hand leaves the window on the slider's own grid, where a drag will pick it up. */
-	function pausePlay() {
-		stopPlay();
-		const current = archiveStore.yearRange;
-		if (!current || !extent) return;
-		const snap = (year: number) =>
-			Math.min(extent[1], extent[0] + Math.round((year - extent[0]) / SLIDER_STEP) * SLIDER_STEP);
-		const lo = snap(current[0]);
-		const hi = Math.max(snap(current[1]), lo + 10);
-		archiveStore.setYearRange(lo <= extent[0] && hi >= extent[1] ? null : [lo, Math.min(hi, extent[1])]);
+	function clearTrace() {
+		if (trace) handle?.drawJourney(null);
+		trace = null;
+	}
+
+	function stopPlay() {
+		pausePlay();
+		resumePlay = undefined;
+		clearTrace();
 	}
 
 	function startPlay() {
 		if (!extent || playing) return;
+		if (resumePlay) {
+			resumePlay();
+			return;
+		}
 		const [start, end] = extent;
 		if (end - start < 20) return;
 		if (rangeFrame) cancelAnimationFrame(rangeFrame);
@@ -282,50 +370,81 @@
 		pendingRange = null;
 
 		// A window the reader has set slides forward at its own width. Otherwise
-		// the span opens at the first year and grows, so every earlier migration
-		// stays on the map while the later ones arrive.
+		// the span opens at the first year and grows, keeping earlier migrations.
 		const current = archiveStore.yearRange;
 		const slide = current !== null && current[0] > start;
 		const width = slide ? current[1] - current[0] : 0;
-		let head: number;
-		if (slide) head = current[1] >= end ? start + width : current[1];
-		else if (current && current[1] < end) head = current[1];
-		else head = start + Math.min(DISCRETE_STEP, end - start);
+		const reduced = prefersReducedMotion();
+		const years = reduced ? [] : records?.playbackYears ?? [];
+		const first = years.find(y => y >= start);
+		let head = slide ? (current[1] >= end ? start + width : current[1])
+			: current && current[1] < end ? current[1]
+			: Math.max(start, Math.min(start + DISCRETE_STEP, first ?? end));
 
 		const show = (year: number) => {
-			const hi = Math.min(end, Math.round(year));
-			if (!slide && hi >= end) archiveStore.setYearRange(null);
-			else archiveStore.setYearRange([slide ? hi - width : start, hi]);
-			if (hi >= end) stopPlay();
+			archiveStore.setYearRange([slide ? year - width : start, year]);
 		};
-
+		const finish = () => {
+			stopPlay();
+			if (!slide) archiveStore.setYearRange(null);
+		};
 		playing = true;
 		show(head);
-		if (!playing) return;
-
-		if (prefersReducedMotion()) {
+		if (reduced) {
+			if (head >= end) return finish();
 			playTimer = setInterval(() => {
-				head += DISCRETE_STEP;
+				head = Math.min(end, head + DISCRETE_STEP);
 				show(head);
+				if (head >= end) finish();
 			}, (DISCRETE_STEP / YEARS_PER_SECOND) * 1000);
 			return;
 		}
 
-		let last = performance.now();
-		let shown = Math.round(head);
+		let next = years.findIndex(y => y >= head);
+		let elapsed = 0;
+		let shown = head;
+		const beginTrace = () => {
+			if (!records || years[next] !== shown) return;
+			const routes = computeRankedCorridors(records.filterYears([shown, shown]));
+			next++;
+			if (!routes.length) return;
+			elapsed = 0;
+			trace = journeyTrace(routes, masks, slot);
+			handle?.drawJourney(trace);
+		};
+		beginTrace();
+		let last: number;
 		const frame = (now: number) => {
 			playFrame = 0;
 			if (!playing) return;
-			// A backgrounded tab must not leap decades on its return.
-			head += (Math.min(now - last, 100) / 1000) * YEARS_PER_SECOND;
+			const delta = Math.max(0, Math.min(now - last, 100));
 			last = now;
-			if (Math.round(head) !== shown) {
-				shown = Math.round(head);
-				show(head);
+			if (trace) {
+				elapsed += delta;
+				const progress = Math.min(1, elapsed / trace.duration);
+				handle?.drawJourney(trace, progress);
+				if (progress === 1) clearTrace();
+			} else if (shown === end) {
+				return finish();
+			} else {
+				// Clamp to the next recorded link even if this frame spans several years.
+				const stop = Math.min(years[next] ?? end, end);
+				const speed = years.length ? Math.max(YEARS_PER_SECOND, stop - head) : YEARS_PER_SECOND;
+				head = Math.min(stop, head + (delta / 1000) * speed);
+				if (Math.floor(head) !== shown) {
+					shown = Math.floor(head);
+					show(shown);
+					beginTrace();
+				}
 			}
-			if (playing) playFrame = requestAnimationFrame(frame);
+			playFrame = requestAnimationFrame(frame);
 		};
-		playFrame = requestAnimationFrame(frame);
+		resumePlay = () => {
+			playing = true;
+			last = performance.now();
+			playFrame = requestAnimationFrame(frame);
+		};
+		resumePlay();
 	}
 
 	function togglePlay() {
@@ -353,7 +472,9 @@
 	const notablePlaces = $derived.by<NotablePlace[]>(() => {
 		const groups = new Map<string, NotablePlace>();
 		const nodes = [...(sig?.byTier.tier1 ?? []), ...(sig?.byTier.tier2 ?? [])];
+		const visible = new Set(bundle.people.map(p => p.id));
 		for (const node of nodes) {
+			if (!visible.has(node.person.id)) continue;
 			const placeId = node.person.birthPlaceId ?? node.person.deathPlaceId;
 			const where = placeId ? placesById.get(placeId) : undefined;
 			if (!where || typeof where.lat !== 'number' || typeof where.lng !== 'number') continue;
@@ -386,7 +507,8 @@
 
 	$effect(() => {
 		const map = handle?.map;
-		const items = notablePlaces;
+		const items = ancestry ? [] : notablePlaces;
+		const mapped = scoped.places;
 		const host = cityLabelsHost;
 		if (!map) return;
 
@@ -429,6 +551,7 @@
 		const MAX_CITY_LABELS = 28;
 		const clusterPool: HTMLSpanElement[] = [];
 		const cityPool: HTMLSpanElement[] = [];
+		const discs: HTMLSpanElement[] = [];
 		if (host) {
 			host.replaceChildren();
 			for (let i = 0; i < MAX_CLUSTER_LABELS; i++) {
@@ -533,14 +656,46 @@
 				}
 			}
 
-			if (!host) return;
+			if (!host || cityPool.length === 0) return;
+
+			// Match both individual markers and MapLibre's zoom-dependent clusters.
+			// The transparent label overlay keeps the map's own hit targets intact.
+			let count = 0;
+			const fanFeatures = ancestry && map.getSource('found-places') ?
+				map.querySourceFeatures('found-places').filter(f => {
+					if (f.geometry.type !== 'Point') return false;
+					const point = f.geometry.coordinates as [number, number];
+					return !map.transform.isLocationOccluded(new maplibregl.LngLat(...point));
+				}) : [];
+			if (ancestry && map.getLayer('found-places-point')) {
+				const seen = new Set<string>();
+				for (const feature of fanFeatures) {
+					const props = feature.properties;
+					if (!props || feature.geometry.type !== 'Point') continue;
+					const key = String(props.placeId ?? props.cluster_id);
+					const mask = props.f0 | props.f1 | props.f2 | props.f3;
+					if (!mask || seen.has(key)) continue;
+					seen.add(key);
+					const pt = map.project(feature.geometry.coordinates as [number,number]);
+					const el = discs[count] ?? document.createElement('span');
+					if (!discs[count]) { host.append(el); discs.push(el); }
+					count++;
+					el.className = props.cluster ? 'line-disc cluster-ring' : props.isCoarse ? 'line-disc coarse-disc' : 'line-disc';
+					el.style.display = 'block';
+					el.style.background = linePaint(mask);
+					const size = props.cluster ? 22 : props.isCoarse ? 8 : 11;
+					el.style.width = size + 'px';
+					el.style.transform = 'translate3d(' + pt.x + 'px,' + pt.y + 'px,0) translate(-50%,-50%)';
+				}
+			}
+			for (let i=count; i<discs.length; i++) discs[i]!.style.display = 'none';
 
 			// Reserve floating HUD surfaces so labels and cluster badges never peek
 			// out from behind the research panel, detail card, controls, or scrubber.
 			const atlasRoot = host.parentElement;
 			const hudObstacles: Box[] = [];
 			if (atlasRoot) {
-				for (const hud of atlasRoot.querySelectorAll('.panel, .detail, .controls, .scrubber')) {
+				for (const hud of atlasRoot.querySelectorAll('.panel, .detail, .controls, .scrubber, .mobile-lines')) {
 					const r = hud.getBoundingClientRect();
 					if (r.width === 0 || r.height === 0) continue;
 					hudObstacles.push({
@@ -554,7 +709,7 @@
 
 			// Compute selected place screen coordinates so cluster numerals never draw
 			// over the unclustered selected place collar.
-			const selPlace = archiveStore.selectedPlace;
+			const selPlace = place;
 			const selPt =
 				selPlace && typeof selPlace.lat === 'number' && typeof selPlace.lng === 'number'
 					? map.project([selPlace.lng, selPlace.lat])
@@ -615,14 +770,19 @@
 				'found-places-coarse-ring'
 			].filter((id) => Boolean(map.getLayer(id)));
 
-			if (zoom < 3.2 || labelQueryLayers.length === 0) {
+			if (zoom < (ancestry ? 1 : 3.2) || labelQueryLayers.length === 0) {
 				for (const el of cityPool) el.style.display = 'none';
 				return;
 			}
 
 			const cityObstacles: Box[] = [...placed, ...hudObstacles];
 
-			const rendered = map.queryRenderedFeatures({ layers: labelQueryLayers });
+			for (const feat of fanFeatures) {
+				if (feat.geometry.type !== 'Point') continue;
+				const { x, y } = map.project(feat.geometry.coordinates as [number, number]);
+				cityObstacles.push({ left: x-10, right: x+10, top: y-10, bottom: y+10 });
+			}
+			const rendered = ancestry ? fanFeatures : map.queryRenderedFeatures({ layers: labelQueryLayers });
 			interface CityCandidate {
 				placeId: string;
 				label: string;
@@ -638,11 +798,12 @@
 			for (const feat of rendered) {
 				if (feat.geometry.type !== 'Point') continue;
 				const props = feat.properties;
-				const placeId = typeof props?.placeId === 'string' ? props.placeId : null;
+				const lead = props?.cluster ? mapped[props.leadPlace % mapped.length] : undefined;
+				const placeId = lead?.id ?? (typeof props?.placeId === 'string' ? props.placeId : null);
 				if (!placeId || seen.has(placeId) || labeledPlaceIds.has(placeId)) continue;
 				seen.add(placeId);
 				const canonicalName = typeof props?.canonicalName === 'string' ? props.canonicalName : '';
-				const label = shortPlace(canonicalName, 1);
+				const label = shortPlace(lead?.canonicalName ?? canonicalName, 1) + (lead ? ' +' + (props?.point_count - 1) : '');
 				if (!label) continue;
 				const coords = feat.geometry.coordinates;
 				const lng = typeof coords[0] === 'number' ? coords[0] : NaN;
@@ -651,8 +812,8 @@
 				candidates.push({
 					placeId,
 					label,
-					precision: typeof props?.precision === 'string' ? props.precision : 'city',
-					personCount: typeof props?.personCount === 'number' ? props.personCount : 1,
+					precision: props?.precision ?? 'city',
+					personCount: props?.totalPeople ?? props?.personCount ?? 1,
 					pointRadius: typeof props?.pointRadius === 'number' ? props.pointRadius : 4.25,
 					isSelected: props?.isSelected === true || placeId === archiveStore.selectedPlaceId,
 					lng,
@@ -687,29 +848,22 @@
 				if (duplicateNearby) continue;
 
 				const isCoarse = item.precision === 'county' || item.precision === 'region' || item.precision === 'country';
-				const charW = isCoarse ? 6.4 : 6.1;
+				const charW = ancestry ? 7.1 : isCoarse ? 6.4 : 6.1;
 				const estW = Math.min(180, Math.max(28, item.label.length * charW + 8));
-				const estH = isCoarse ? 13 : 15;
+				const estH = ancestry ? 18 : isCoarse ? 13 : 15;
 				const floorR = isCoarse ? MIN_COARSE_NODE_RADIUS : MIN_PRECISE_NODE_RADIUS;
 				const visualR = Math.max(floorR, item.pointRadius * zoomScale) + (item.isSelected ? SELECTION_COLLAR_GAP : 0);
-				const offsetY = visualR + 4;
-				const top = pt.y + offsetY;
-				const rect: Box = {
-					left: pt.x - estW / 2,
-					right: pt.x + estW / 2,
-					top,
-					bottom: top + estH
-				};
-
-				if (
-					rect.left < 10 ||
-					rect.right > width - 10 ||
-					rect.top < 10 ||
-					rect.bottom > height - 10 ||
-					clashes(cityObstacles, rect, 6, 3)
-				) {
-					continue;
-				}
+				const offsetY = Math.max(ancestry ? 10 : 0, visualR) + 4;
+				const offsets = [[0, offsetY], [0, -offsetY-estH],
+					[-estW/2-16, -estH/2], [estW/2+16, -estH/2],
+					[0, -offsetY-estH-13], [0, offsetY+13]];
+				const rect = offsets.map(([dx,dy]) => ({
+					left: pt.x + dx! - estW / 2, right: pt.x + dx! + estW / 2,
+					top: pt.y + dy!, bottom: pt.y + dy! + estH
+				})).find(r => r.left >= 8 && r.right <= width-8 && r.top >= 8 &&
+					r.bottom <= height-8 && !clashes(cityObstacles, r, 5, 3));
+				if (!rect) continue;
+				const top = rect.top;
 				cityObstacles.push(rect);
 				labeledNames.push({ key: nameKey, x: pt.x, y: pt.y });
 
@@ -723,7 +877,7 @@
 						? 'city-label city-label--selected'
 						: 'city-label';
 				el.style.display = 'block';
-				el.style.transform = `translate3d(${Math.round(pt.x)}px, ${Math.round(top)}px, 0) translateX(-50%)`;
+				el.style.transform = `translate3d(${Math.round((rect.left + rect.right)/2)}px, ${Math.round(top)}px, 0) translateX(-50%)`;
 			}
 			for (let i = used; i < cityPool.length; i++) {
 				cityPool[i]!.style.display = 'none';
@@ -784,6 +938,7 @@
 	}
 
 	function setGrade(grade: EpistemicGrade | null) {
+		stopPlay();
 		archiveStore.setEpistemicFilter(grade);
 	}
 </script>
@@ -791,22 +946,25 @@
 <div class="atlas view-in">
 	<div class="canvas">
 		<AtlasMapCanvas
-			{bundle}
+			bundle={mappedBundle}
 			theme={archiveStore.mapTheme}
 			projection={archiveStore.mapProjection}
-			focusPlace={archiveStore.selectedPlace}
+			focusPlace={place ?? null}
 			filters={{
 				yearRange: archiveStore.yearRange,
-				branch: archiveStore.branchFilter,
+				tracing: trace !== null,
+				lineMasks: masks,
+				lineSlot: slot,
+				branch: ancestry ? null : archiveStore.branchFilter,
 				epistemic: archiveStore.epistemicFilter,
 				selectedPersonId: archiveStore.selectedPersonId,
-				selectedPlaceId: archiveStore.selectedPlaceId,
+				selectedPlaceId: place?.id ?? null,
 				selectedCorridorId: activeCorridorId
 			}}
 			onPlaceSelect={(id) => selectPlace(id)}
 			onPlaceHover={(id) => handlePlaceHover(id)}
 			onCorridorSelect={(id) => {
-				const corridor = archiveStore.corridors.find((c) => c.id === id);
+				const corridor = corridors.find((c) => c.id === id);
 				if (corridor) void flyCorridor(corridor);
 			}}
 			onHandleReady={(h) => {
@@ -816,7 +974,7 @@
 		/>
 	</div>
 
-	<div class="city-labels" bind:this={cityLabelsHost} aria-hidden="true"></div>
+	<div class={["city-labels", ancestry && "has-lines"]} bind:this={cityLabelsHost} aria-hidden="true"></div>
 
 	{#if hoveredPlace && hoverPos}
 		<div
@@ -843,7 +1001,7 @@
 	<div class="controls">
 		<button
 			type="button"
-			class={['btn float-btn panel-toggle', panelOpen && 'on']}
+			aria-label="Research" class={['btn float-btn panel-toggle', panelOpen && 'on']}
 			aria-pressed={panelOpen}
 			onclick={() => (panelOpen = !panelOpen)}
 		>
@@ -861,7 +1019,7 @@
 		<div class="cam float">
 			<button type="button" class="icon-btn" aria-label="Zoom in" onclick={() => handle?.map.zoomIn()}><Icon name="plus" size={15} /></button>
 			<button type="button" class="icon-btn" aria-label="Zoom out" onclick={() => handle?.map.zoomOut()}><Icon name="minus" size={15} /></button>
-			<button type="button" class="icon-btn" title="Fit all migration corridors" aria-label="Fit all migration corridors" onclick={() => handle?.fitToCorridors(ui.isMobile ? 40 : 120)}><Icon name="fit" size={15} /></button>
+			<button type="button" class="icon-btn" title="Fit all migration corridors" aria-label="Fit all migration corridors" onclick={() => ancestry && handle ? fitLines(handle.map, 600) : handle?.fitToCorridors(ui.isMobile ? 40 : 120)}><Icon name="fit" size={15} /></button>
 			<button type="button" class="icon-btn" title="Reset the view" aria-label="Reset the view" onclick={() => { activeCorridorId = null; archiveStore.selectPlace(null); handle?.resetView(); }}><Icon name="compass" size={15} /></button>
 		</div>
 	</div>
@@ -930,7 +1088,7 @@
 			<div class="detail-head">
 				<p class="kicker">
 					<Icon name="route" size={11} />
-					Corridor{#if activeCorridor.isTransatlantic}&ensp;<span class="accent">· Atlantic crossing</span>{/if}
+					Corridor{#if activeCorridor.isTransatlantic}&ensp;<span class="accent">· {family ? "Atlantic" : "Atlantic crossing"}</span>{/if}
 				</p>
 				<button type="button" class="icon-btn" aria-label="Close corridor detail" onclick={() => (activeCorridorId = null)}><Icon name="close" size={15} /></button>
 			</div>
@@ -941,10 +1099,10 @@
 			</h2>
 			<dl class="detail-facts">
 				<div><dt>Distance</dt><dd class="num">{fmtInt(activeCorridor.distanceKm)} km great-circle</dd></div>
-				<div><dt>Years</dt><dd class="num">{activeCorridor.spanLabel}</dd></div>
+				<div><dt>{family ? "Later record" : "Years"}</dt><dd class="num">{activeCorridor.spanLabel}</dd></div>
 				<div><dt>Route</dt><dd>{activeCorridor.fromCountry} → {activeCorridor.toCountry}</dd></div>
 			</dl>
-			<p class="kicker detail-sub">Who made the journey <span class="num">{activeCorridor.people.length}</span></p>
+			<p class="kicker detail-sub">{family ? "People in these records" : "Who made the journey"} <span class="num">{activeCorridor.people.length}</span></p>
 			<div class="detail-list">
 				{#each activeCorridor.people as traveller (traveller.id)}
 					{const person = $derived(personById(traveller.id))}
@@ -953,7 +1111,31 @@
 					{/if}
 				{/each}
 			</div>
+			{#if family}
+				{#each records?.details(activeCorridor.id, archiveStore.yearRange) ?? [] as pair}
+					<div class="record-pair">
+						{#each pair as event, index}
+							<div>
+								<strong>{shortPlace(index ? activeCorridor.toLabel : activeCorridor.fromLabel, 1)} · {event.date}</strong>
+								<p>{event.title}</p>
+								{#if event.citation && event.citation !== event.title}<small>{event.citation}</small>{/if}
+							</div>
+						{/each}
+					</div>
+				{/each}
+			{/if}
 		</aside>
+	{/if}
+
+	{#if ancestry && ui.isMobile && !panelOpen && !activeCorridor && !place}
+		<div class="mobile-lines float">
+			<div class="line-heading">
+				<strong>{personById(focus)?.isRedactedPlaceholder ? 'Private person' : cleanName(personById(focus)?.displayName)}</strong>
+				<button type="button" aria-pressed={slot === null} onclick={() => chooseLine(null)}>Person + ancestors</button>
+			</div>
+			{#if legend.length}{@render lineGrid()}{/if}
+			{#if !mappedPlaces}<p class="scope-note">No mapped places for this selection.</p>{/if}
+		</div>
 	{/if}
 
 	<!-- Year scrubber -->
@@ -975,12 +1157,15 @@
 				<div class="scrub-head">
 					<span class="kicker">Years</span>
 					<span class="num scrub-range">{range[0]}<span class="dash">—</span>{range[1]}</span>
+					{#if traceCaption}
+						<span class="scrub-note truncate" title={traceCaption}>{traceCaption}</span>
+					{/if}
 					{#if filtered}
 						<button type="button" class="btn btn--sm btn--ghost scrub-reset" onclick={resetYears}>
 							All years
 						</button>
 					{:else}
-						<span class="scrub-note">{fmtInt(bundle.stats.eventCount)} events · drag to filter, or play</span>
+						<span class="scrub-note">{fmtInt(bundle.events.length)} events · drag to filter, or play</span>
 					{/if}
 				</div>
 				<div class="scrub-body">
@@ -1001,7 +1186,7 @@
 						aria-label="Earliest year"
 						min={extent[0]}
 						max={extent[1]}
-						step={playing ? 1 : SLIDER_STEP}
+						step={playing || resumePlay ? 1 : SLIDER_STEP}
 						value={range[0]}
 						oninput={(e) => onLow(Number(e.currentTarget.value))}
 					/>
@@ -1011,7 +1196,7 @@
 						aria-label="Latest year"
 						min={extent[0]}
 						max={extent[1]}
-						step={playing ? 1 : SLIDER_STEP}
+						step={playing || resumePlay ? 1 : SLIDER_STEP}
 						value={range[1]}
 						oninput={(e) => onHigh(Number(e.currentTarget.value))}
 					/>
@@ -1028,14 +1213,45 @@
 	{/if}
 </div>
 
+{#snippet lineGrid()}
+			<div class="line-grid" aria-label="Grandparent lines">
+				{#each legend as entry}
+					<button type="button" aria-pressed={ancestry && slot === entry.key}
+						class={[ancestry && slot !== null && slot !== entry.key && "muted"]}
+						style:--swatch={fanColours[entry.key]}
+						onclick={() => chooseLine(slot === entry.key ? null : entry.key)}>
+						<i class="swatch" style:background={fanColours[entry.key]}></i>
+						<span>{entry.name}</span>
+					</button>
+				{/each}
+			</div>
+{/snippet}
+
 {#snippet panelBody()}
 	<div class="panel-head">
 		<p class="kicker">Atlas</p>
 		<p class="panel-stats num">
-			{fmtInt(mappedPlaces)} places · {fmtInt(archiveStore.corridors.length)} corridors
+			{fmtInt(mappedPlaces)} places · {fmtInt(corridors.length)} corridors
 		</p>
 	</div>
 
+	{#if family}
+		<div class="focus-picker">
+			<label class="kicker" for="atlas-person">Focus</label>
+			<select id="atlas-person" class="select" value={focus} onchange={(e) => focusOn(e.currentTarget.value)}>
+				{#each choices as p}<option value={p.id}>{p.isRedactedPlaceholder ? (p.id === archive.probandId ? 'Starting person (private)' : 'Private person') : cleanName(p.displayName)}</option>{/each}
+			</select>
+		</div>
+		<div class="line-heading">
+			<button type="button" aria-pressed={ancestry && slot === null} onclick={() => chooseLine(null)}>Person + ancestors</button>
+			<button type="button" aria-pressed={!ancestry} onclick={() => chooseLine(null,true)}>Whole archive</button>
+		</div>
+		{#if legend.length}
+			{@render lineGrid()}
+		{:else if ancestry}
+			<p class="scope-note">{lines.masks.size === 1 ? 'Showing this person only. No parents are recorded.' : 'Showing this person and their recorded parents.'}</p>
+		{/if}
+	{/if}
 	<div class="panel-section">
 		<p class="panel-label">Evidence grade</p>
 		<div class="chips">
@@ -1051,13 +1267,13 @@
 				</button>
 			{/each}
 		</div>
-		{#if archiveStore.availableBranches.length > 0}
+		{#if !ancestry && archiveStore.availableBranches.length > 0}
 			<label class="field branch-field">
 				<span class="panel-label">Branch</span>
 				<select
 					class="select"
 					value={archiveStore.branchFilter ?? ''}
-					onchange={(e) => archiveStore.setBranchFilter(e.currentTarget.value || null)}
+					onchange={(e) => { stopPlay(); archiveStore.setBranchFilter(e.currentTarget.value || null); }}
 				>
 					<option value="">All branches</option>
 					{#each archiveStore.availableBranches as branch (branch)}
@@ -1068,6 +1284,9 @@
 		{/if}
 	</div>
 
+	{#if family}
+		<p class="route-note">Lines connect dated records. The year is when the next place was recorded.</p>
+	{/if}
 	<div class="seg panel-tabs" role="tablist">
 		<button type="button" role="tab" aria-selected={panelTab === 'corridors'} onclick={() => (panelTab = 'corridors')}>
 			Corridors <span class="num">{journeys.length}</span>
@@ -1081,7 +1300,10 @@
 		{#if panelTab === 'corridors'}
 			{#each journeyList as c, i (c.id)}
 				<button type="button" class={['corridor', activeCorridorId === c.id && 'active']} onclick={() => flyCorridor(c)}>
-					<span class="num corridor-n">{String(i + 1).padStart(2, '0')}</span>
+					<span class="num corridor-n">
+						{#if ancestry}<i class="swatch" style:background={colour(c.personIds)}></i>
+						{:else}{String(i + 1).padStart(2, '0')}{/if}
+					</span>
 					<span class="corridor-body">
 						<span class="corridor-route">
 							<span class="truncate">{shortPlace(c.fromLabel, 1)}</span>
@@ -1089,7 +1311,7 @@
 							<span class="truncate">{shortPlace(c.toLabel, 1)}</span>
 						</span>
 						<span class="num corridor-meta">
-							{c.count} {c.count === 1 ? 'person' : 'people'} · {c.spanLabel}
+							{c.count} {c.count === 1 ? 'person' : 'people'} · {c.spanLabel}{#if records?.tentative(c.id, archiveStore.yearRange)} · Tentative{/if}
 						</span>
 					</span>
 					<span class="corridor-km num">
@@ -1098,7 +1320,7 @@
 					</span>
 				</button>
 			{:else}
-				<p class="panel-empty">No long-range corridors match the current filters.</p>
+				<p class="panel-empty">{mappedPlaces ? 'No routes join dated places in this selection.' : 'No mapped places for this selection.'}</p>
 			{/each}
 		{:else}
 			{#each notablePlaces.slice(0, 30) as item (item.placeId)}
@@ -1122,15 +1344,19 @@
 	</div>
 
 	<div class="panel-foot">
-		<p class="key-row"><span class="key-dot"></span> Pinpointed town or exact spot</p>
-		<p class="key-row"><span class="key-ring"></span> Approximate county, region, or country</p>
-		<p class="key-row"><span class="key-halo"></span> Selected place’s estimated ±km area</p>
-		<p class="key-row"><span class="key-arc"></span> Active routes highlight in blue</p>
-		<label class="pmtiles">
+		<p class="key-row"><span class="key-arc"></span> Faint at origin, strongest at destination</p>
+		{#if ancestry && legend.length > 1 && slot === null}
+			<p class="key-row"><i class="swatch" style:background={linePaint(15)}></i> Shared places show each family colour</p>
+		{/if}
+		<p class="key-row"><span class="key-halo"></span> Selected area shows location uncertainty</p>
+		{#if !ancestry}
+			<p class="key-row"><span class="key-dot"></span> Pinpointed place</p>
+			<p class="key-row"><span class="key-ring"></span> Approximate location</p>
+			<label class="pmtiles">
 			<Icon name="layers" size={13} />
 			<span class="truncate">{pmtilesStatus ?? 'Add a local .pmtiles basemap'}</span>
 			<input type="file" accept=".pmtiles" class="sr-only" onchange={onPmtiles} />
-		</label>
+		</label>{/if}
 	</div>
 {/snippet}
 
@@ -1144,6 +1370,17 @@
 {/if}
 
 <style>
+	.record-pair {
+		display: grid;
+		gap: 12px;
+		margin-top: 14px;
+		padding-top: 12px;
+		border-top: 1px solid var(--line);
+		font-size: 13px;
+		line-height: 1.45;
+		overflow-wrap: anywhere;
+	}
+	.record-pair small { display: block; color: var(--ink-3); margin-top: 3px; }
 	.atlas {
 		position: relative;
 		height: 100%;
@@ -1158,6 +1395,30 @@
 		min-height: 0;
 	}
 
+	.focus-picker, .line-heading { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+	.focus-picker .select { flex: 1; min-width: 0; }
+	.line-heading { justify-content: space-between; font-size: 12px; }
+	.line-heading button { color: var(--ink-3); padding: 3px 0; }
+	.line-heading [aria-pressed=true] { color: var(--ink); font-weight: 600; border-bottom: 1px solid; }
+	.line-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin: 9px 0 1px; }
+	.line-grid button { display:flex; gap: 7px; align-items:center; text-align:left; border-radius:5px;
+		padding: 6px; background:color-mix(in srgb, var(--swatch) 12%, transparent);
+		font-size: 12px; min-height: 38px; line-height:1.25; overflow-wrap:anywhere; }
+	.line-grid button:hover, .line-grid [aria-pressed=true] { box-shadow:inset 0 0 0 1.5px var(--swatch); }
+	.line-grid .muted { opacity:.6; }
+	.swatch { display:inline-block; flex: none; width: 11px; aspect-ratio:1; border-radius: 50%; box-shadow:inset 0 0 0 1px #0001; }
+	.has-lines :global(.city-label) { font-size: 12px; font-weight: 600; color:var(--ink);
+		padding:2px 4px; border-radius:3px; background:color-mix(in srgb,var(--paper) 87%,transparent); }
+	.mobile-lines { position:absolute; left:10px; right:10px; bottom:132px; z-index:4; padding:10px; }
+	.mobile-lines .line-grid { margin-top:6px; }
+	.mobile-lines .line-grid button { font-size:11px; min-height:30px; padding:4px 6px; }
+	.mobile-lines .line-heading { margin:0; }
+	.city-labels :global(.line-disc) { position:absolute; left:0; top:0; pointer-events:none; aspect-ratio:1; border-radius:50%;
+		box-shadow:0 0 0 1.4px var(--paper),0 0 0 2.4px #27312e88; }
+	.city-labels :global(.cluster-ring) { mask: radial-gradient(circle, transparent 48%, #000 51%); }
+	.city-labels :global(.coarse-disc) { box-shadow: none; }
+	.scope-note { margin-top: 8px; font-size: 12px; color: var(--ink-2); }
+	.route-note { color:var(--ink-2); font-size:12px; line-height:1.45; padding-bottom:12px; }
 	/* --- Left research panel --- */
 	.panel {
 		position: absolute;
@@ -1827,7 +2088,8 @@
 		z-index: 51;
 		display: flex;
 		flex-direction: column;
-		max-height: 78dvh;
+		max-height: 86dvh;
+		overflow-y: auto;
 		padding: 8px 16px calc(16px + env(safe-area-inset-bottom, 0px));
 		border-radius: 14px 14px 0 0;
 		background: var(--surface);
@@ -1864,6 +2126,7 @@
 	}
 
 	@media (min-width: 900px) {
+		.panel + .controls ~ .scrubber { left: calc(50% + 171px); width: min(700px,calc(100% - 380px)); }
 		.panel-toggle span {
 			display: inline;
 		}

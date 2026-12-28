@@ -1,3 +1,6 @@
+import { greatCirclePoints, splitAtDateLine, traceFeatures, type JourneyTrace } from './atlas-playback';
+import { lineSlots, lineMask } from './atlas-lines';
+import { fanColours } from './tree-layout';
 import maplibregl, {
 	type ExpressionSpecification,
 	type GeoJSONSource,
@@ -32,6 +35,9 @@ export type AtlasMapTheme = 'paper' | 'obsidian';
 export type AtlasMapProjection = 'globe' | 'mercator';
 
 export interface AtlasMapFilters {
+	tracing?: boolean;
+	lineMasks?: ReadonlyMap<string, number>;
+	lineSlot?: number | null;
 	yearRange?: [number, number] | null;
 	branch?: string | null;
 	epistemic?: EpistemicGrade | null;
@@ -70,6 +76,7 @@ export interface AtlasMapDebugState {
 
 export interface AtlasMapHandle {
 	readonly map: MapLibreMap;
+	drawJourney(trace: JourneyTrace | null, progress?: number): void;
 	setData(bundle: PublishedBundle, filters?: AtlasMapFilters): void;
 	flyToPlace(place: Place, options?: { zoom?: number; duration?: number }): void;
 	fitToCorridors(padding?: number): void;
@@ -200,79 +207,6 @@ function createGraticulesGeoJson(): GeoJSON.FeatureCollection<GeoJSON.LineString
 	return { type: 'FeatureCollection', features };
 }
 
-// --- Great-Circle Corridor Interpolation ---
-
-const DEG_TO_RAD = Math.PI / 180;
-const RAD_TO_DEG = 180 / Math.PI;
-
-function interpolateGreatCircle(
-	fromCoords: [number, number],
-	toCoords: [number, number],
-	segments = 48
-): [number, number][][] {
-	const [lng1Deg, lat1Deg] = fromCoords;
-	const [lng2Deg, lat2Deg] = toCoords;
-
-	const lat1 = lat1Deg * DEG_TO_RAD;
-	const lng1 = lng1Deg * DEG_TO_RAD;
-	const lat2 = lat2Deg * DEG_TO_RAD;
-	const lng2 = lng2Deg * DEG_TO_RAD;
-
-	const v1: [number, number, number] = [
-		Math.cos(lat1) * Math.cos(lng1),
-		Math.cos(lat1) * Math.sin(lng1),
-		Math.sin(lat1)
-	];
-	const v2: [number, number, number] = [
-		Math.cos(lat2) * Math.cos(lng2),
-		Math.cos(lat2) * Math.sin(lng2),
-		Math.sin(lat2)
-	];
-
-	const dot = Math.max(-1, Math.min(1, v1[0] * v2[0] + v1[1] * v2[1] + v1[2] * v2[2]));
-	const omega = Math.acos(dot);
-
-	const rawPoints: [number, number][] = [];
-	for (let i = 0; i <= segments; i++) {
-		const t = i / segments;
-		let x: number;
-		let y: number;
-		let z: number;
-
-		if (omega < 1e-5) {
-			x = v1[0] + (v2[0] - v1[0]) * t;
-			y = v1[1] + (v2[1] - v1[1]) * t;
-			z = v1[2] + (v2[2] - v1[2]) * t;
-		} else {
-			const sinOmega = Math.sin(omega);
-			const a = Math.sin((1 - t) * omega) / sinOmega;
-			const b = Math.sin(t * omega) / sinOmega;
-			x = a * v1[0] + b * v2[0];
-			y = a * v1[1] + b * v2[1];
-			z = a * v1[2] + b * v2[2];
-		}
-
-		const lat = Math.atan2(z, Math.sqrt(x * x + y * y)) * RAD_TO_DEG;
-		const lng = Math.atan2(y, x) * RAD_TO_DEG;
-		rawPoints.push([Number(lng.toFixed(4)), Number(lat.toFixed(4))]);
-	}
-
-	// Split cleanly across antimeridian jumps to avoid wrapping bands
-	const lines: [number, number][][] = [];
-	let current: [number, number][] = [];
-	for (const pt of rawPoints) {
-		const prev = current[current.length - 1];
-		if (prev && Math.abs(pt[0] - prev[0]) > 180) {
-			if (current.length >= 2) lines.push(current);
-			current = [pt];
-		} else {
-			current.push(pt);
-		}
-	}
-	if (current.length >= 2) lines.push(current);
-	return lines;
-}
-
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 
 const STRONG_EPISTEMIC: ReadonlySet<EpistemicGrade> = new Set([
@@ -280,6 +214,23 @@ const STRONG_EPISTEMIC: ReadonlySet<EpistemicGrade> = new Set([
 	'documented',
 	'strongly_supported'
 ]);
+
+// MapLibre gradients are layer-level. Keep the two upstream route sources and a temporary trace,
+// using one gradient per wedge plus a blue line for unassigned observations.
+const fanRoutes = ['rest', 'highlight', 'trace'].flatMap(state =>
+	[...fanColours, null].map((colour, slot) => ({
+		id: 'found-fan-' + state + '-' + slot, state, slot, colour
+	}))
+);
+
+function routeGradient(theme: AtlasMapTheme, colour: string | null) {
+	const p = PALETTES[theme];
+	return ['interpolate', ['linear'], ['line-progress'],
+		0, theme === 'paper' ? 'rgba(155,164,176,0.54)' : 'rgba(165,177,197,0.38)',
+		0.52, colour ? colour + 'be' : p.arcMid,
+		1, colour ?? p.arcEnd
+	] satisfies import('maplibre-gl').ExpressionSpecification;
+}
 
 function buildOfflineStyle(
 	theme: AtlasMapTheme,
@@ -365,6 +316,7 @@ function buildOfflineStyle(
 		// belongs strictly to active routes, selection, and Tier I significance.
 		{
 			id: 'found-corridors-rest',
+			filter: ['==', ['get', 'slot'], -1],
 			type: 'line',
 			source: 'found-corridors-rest',
 			layout: {
@@ -372,6 +324,7 @@ function buildOfflineStyle(
 				'line-join': 'round'
 			},
 			paint: {
+				'line-offset': ['get', 'lane'],
 				'line-width': [
 					'interpolate',
 					['linear'],
@@ -405,6 +358,7 @@ function buildOfflineStyle(
 				'line-join': 'round'
 			},
 			paint: {
+				'line-offset': ['get', 'lane'],
 				'line-color': p.arcCasing,
 				'line-width': [
 					'interpolate',
@@ -422,6 +376,7 @@ function buildOfflineStyle(
 		},
 		{
 			id: 'found-corridors-highlight-line',
+			filter: ['==', ['get', 'slot'], -1],
 			type: 'line',
 			source: 'found-corridors-highlight',
 			layout: {
@@ -429,6 +384,7 @@ function buildOfflineStyle(
 				'line-join': 'round'
 			},
 			paint: {
+				'line-offset': ['get', 'lane'],
 				'line-width': [
 					'interpolate',
 					['linear'],
@@ -452,6 +408,25 @@ function buildOfflineStyle(
 					1,
 					p.arcEnd
 				]
+			}
+		},
+		...fanRoutes.map(({ id, state, slot, colour }): LayerSpecification => ({
+			id, type: 'line', source: 'found-corridors-' + state,
+			filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'slot'], slot]],
+			layout: { 'line-cap': 'round', 'line-join': 'round' },
+			paint: {
+				'line-gradient': routeGradient(theme, colour),
+				'line-width': state === 'rest' ? 3.4 : 5,
+				'line-opacity': ['case', ['==', ['get', 'isDimmed'], true], 0.35, 1],
+				'line-offset': ['get', 'lane']
+			}
+		})),
+		{
+			id: 'found-journey-tip', type: 'circle', source: 'found-corridors-trace',
+			filter: ['==', ['geometry-type'], 'Point'],
+			paint: {
+				'circle-color': ['coalesce', ['get', 'colour'], p.arcEnd],
+				'circle-radius': 5, 'circle-stroke-width': 2, 'circle-stroke-color': p.pointStroke
 			}
 		},
 		// Clustered place badges: flat archival ink disc sized by grouped place count
@@ -626,6 +601,12 @@ function buildOfflineStyle(
 				type: 'geojson',
 				data: EMPTY_FC
 			},
+			'found-corridors-trace': {
+				type: 'geojson',
+				data: EMPTY_FC,
+				lineMetrics: true,
+				tolerance: 0
+			},
 			'found-corridors-rest': {
 				type: 'geojson',
 				data: EMPTY_FC,
@@ -641,7 +622,13 @@ function buildOfflineStyle(
 				data: EMPTY_FC,
 				cluster: true,
 				clusterMaxZoom: 4,
-				clusterRadius: 28
+				clusterRadius: 10,
+				clusterProperties: {
+					totalPeople: ['+', ['get', 'personCount']],
+					leadPlace: ['max', ['get', 'leadPlace']],
+					f0: ['max', ['get', 'f0']], f1: ['max', ['get', 'f1']],
+					f2: ['max', ['get', 'f2']], f3: ['max', ['get', 'f3']]
+				}
 			},
 			'found-selected-place': {
 				type: 'geojson',
@@ -766,7 +753,7 @@ function buildFilteredMapGeoJson(
 	const selectedHaloFeatures: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>[] = [];
 	let selectedAreaMinZoom = 0;
 
-	for (const place of bundle.places) {
+	for (const [placeIndex, place] of bundle.places.entries()) {
 		if (typeof place.lat !== 'number' || typeof place.lng !== 'number') continue;
 		const personSet = placePersonCounts.get(place.id);
 		const personCount = personSet?.size ?? 0;
@@ -777,6 +764,7 @@ function buildFilteredMapGeoJson(
 		const isPersonMatch = selectedPersonPlaces.has(place.id);
 		const coarse = isCoarsePrecision(place.precision);
 		const effectiveCount = Math.max(1, personCount);
+		const mask = lineMask(personSet ?? [], filters.lineMasks, filters.lineSlot);
 		const emphasis = isSelected ? 'selected' : isPersonMatch ? 'personMatch' : 'default';
 		const pointRadius = coarse
 			? coarseBaseRadius(effectiveCount, emphasis)
@@ -801,6 +789,8 @@ function buildFilteredMapGeoJson(
 				isWeakEvidence,
 				uncertaintyRadiusKm: resolveUncertaintyRadiusKm(place.uncertaintyRadiusKm, place.precision),
 				personCount: effectiveCount,
+				leadPlace: effectiveCount * bundle.places.length + placeIndex,
+				f0: mask & 1, f1: mask & 2, f2: mask & 4, f3: mask & 8,
 				pointRadius,
 				coreRadius,
 				isSelected,
@@ -843,6 +833,8 @@ function buildFilteredMapGeoJson(
 	const corridorsHighlightFeatures: GeoJSON.Feature<GeoJSON.LineString>[] = [];
 	const corridorCoords: [number, number][] = [];
 
+	const pair = (a: string, b: string) => JSON.stringify([a, b]);
+	const directions = new Set(bundle.corridors.map(c => pair(c.fromPlaceId, c.toPlaceId)));
 	for (const corridor of bundle.corridors) {
 		const matchingInCorridor = corridor.personIds.filter((pid) => matchingPeople.has(pid));
 		if (hasActiveFilters && matchingInCorridor.length === 0) continue;
@@ -861,32 +853,39 @@ function buildFilteredMapGeoJson(
 		);
 
 		corridorCoords.push(corridor.fromCoords, corridor.toCoords);
-		const segments = interpolateGreatCircle(corridor.fromCoords, corridor.toCoords, 48);
-		segments.forEach((coords, segIdx) => {
-			const feat: GeoJSON.Feature<GeoJSON.LineString> = {
-				type: 'Feature',
-				properties: {
-					corridorId: corridor.id,
-					segmentIndex: segIdx,
-					fromLabel: corridor.fromLabel,
-					toLabel: corridor.toLabel,
-					count: hasActiveFilters ? matchingInCorridor.length : corridor.count,
-					earliestYear: corridor.earliestYear ?? null,
-					latestYear: corridor.latestYear ?? null,
-					isHighlighted,
-					isDimmed: hasAnyFocus && !isHighlighted
-				},
-				geometry: {
-					type: 'LineString',
-					coordinates: coords
+		const segments = splitAtDateLine(greatCirclePoints(corridor.fromCoords, corridor.toCoords));
+		const slots = lineSlots(lineMask(matchingInCorridor, filters.lineMasks, filters.lineSlot));
+		const reverse = directions.has(pair(corridor.toPlaceId, corridor.fromPlaceId));
+		const lanes = slots.length ? slots : [filters.lineMasks ? fanColours.length : -1];
+		for (const [i, slot] of lanes.entries()) {
+			segments.forEach((coords, segIdx) => {
+				const feat: GeoJSON.Feature<GeoJSON.LineString> = {
+					type: 'Feature',
+					properties: {
+						corridorId: corridor.id,
+						segmentIndex: segIdx,
+						slot,
+						lane: (reverse ? i + 0.5 : i - (lanes.length - 1) / 2) * 4.5,
+						fromLabel: corridor.fromLabel,
+						toLabel: corridor.toLabel,
+						count: hasActiveFilters ? matchingInCorridor.length : corridor.count,
+						earliestYear: corridor.earliestYear ?? null,
+						latestYear: corridor.latestYear ?? null,
+						isHighlighted,
+						isDimmed: filters.tracing || (hasAnyFocus && !isHighlighted)
+					},
+					geometry: {
+						type: 'LineString',
+						coordinates: coords
+					}
+				};
+				if (isHighlighted) {
+					corridorsHighlightFeatures.push(feat);
+				} else {
+					corridorsRestFeatures.push(feat);
 				}
-			};
-			if (isHighlighted) {
-				corridorsHighlightFeatures.push(feat);
-			} else {
-				corridorsRestFeatures.push(feat);
-			}
-		});
+			});
+		}
 	}
 
 	return {
@@ -992,6 +991,11 @@ export function createAtlasMap(
 			1,
 			p.arcEnd
 		]);
+		for (const route of fanRoutes) {
+			setPaint(route.id, 'line-gradient', routeGradient(currentTheme, route.colour));
+		}
+		setPaint('found-journey-tip', 'circle-color', ['coalesce', ['get', 'colour'], p.arcEnd]);
+		setPaint('found-journey-tip', 'circle-stroke-color', p.pointStroke);
 		setPaint('found-places-cluster', 'circle-color', p.clusterInner);
 		setPaint('found-places-cluster', 'circle-stroke-color', p.pointStroke);
 		setPaint('found-places-hover-collar', 'circle-stroke-color', p.hoverCollar);
@@ -1046,7 +1050,7 @@ export function createAtlasMap(
 
 		lastCounts = {
 			places: placesFc.features.length,
-			corridors: corridorsRestFc.features.length + corridorsHighlightFc.features.length,
+			corridors: new Set([...corridorsRestFc.features, ...corridorsHighlightFc.features].map(f => f.properties?.corridorId)).size,
 			halos: selectedHaloFc.features.length
 		};
 		lastCorridorCoords = corridorCoords;
@@ -1223,7 +1227,7 @@ export function createAtlasMap(
 			});
 		}
 
-		for (const corridorLayer of ['found-corridors-highlight-line', 'found-corridors-rest'] as const) {
+		for (const corridorLayer of ['found-corridors-highlight-line', 'found-corridors-rest', ...fanRoutes.filter(route => route.state !== 'trace').map(route => route.id)]) {
 			map.on('click', corridorLayer, (e) => {
 				const placeHitLayers = ['found-selected-place-hit', 'found-places-point-hit'].filter((id) =>
 					Boolean(map.getLayer(id))
@@ -1280,6 +1284,12 @@ export function createAtlasMap(
 
 	return {
 		map,
+
+		drawJourney(trace, progress = 0) {
+			// Only the moving prefixes go to the worker on each animation frame.
+			const source = map.getSource('found-corridors-trace') as GeoJSONSource | undefined;
+			source?.setData(trace ? traceFeatures(trace, progress) : EMPTY_FC);
+		},
 
 		setData(bundle: PublishedBundle, filters: AtlasMapFilters = {}) {
 			latestBundle = bundle;
