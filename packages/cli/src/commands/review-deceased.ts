@@ -13,8 +13,8 @@ import {
   collectProtectedLivingNames,
   createReviewedText,
   explainLivingStatuses,
-  redactPii,
-  scanTextForPii,
+  redactor,
+  scanner,
   verifyReviewedText,
 } from "@found/core";
 import { CliError, EXIT_USAGE, parseFlags, parseYear, writeJsonAtomic } from "../lib/cli-kit";
@@ -73,12 +73,14 @@ export function runReviewDeceased(argv: string[]): number {
     else if (p.restriction || !p.consentedForFamilyView) hidden.add(p.id);
   }
   const hiddenLivingNames = collectProtectedLivingNames(archive.people, hidden);
+  const redact = redactor(hiddenLivingNames);
+  const scan = scanner(hiddenLivingNames);
 
   const cleanStamp = (raw?: string) => {
     if (!raw?.trim()) return undefined;
-    const scrubbed = redactPii(raw, hiddenLivingNames).replace(/[ \t]{2,}/g, " ").trim();
+    const scrubbed = redact(raw).replace(/[ \t]{2,}/g, " ").trim();
     if (!scrubbed) return undefined;
-    if (!scanTextForPii(scrubbed, hiddenLivingNames).clean) return undefined;
+    if (!scan(scrubbed).clean) return undefined;
     return createReviewedText(scrubbed, reviewer, reviewedAt);
   };
 
